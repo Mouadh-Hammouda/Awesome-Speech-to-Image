@@ -8,15 +8,14 @@ import torch
 DATA_DIR = Path("data")
 RAW_DIR = Path("data/raw")
 SPLITS = ["train", "val"]
-RESULTS_DIR = Path("results/image_to_caption")
+RESULTS_DIR = Path("results/image_to_caption_bge_m3")
 
 LOAD_SIZE = 140
 IMAGE_SIZE = 128
-MIN_WORD_COUNT = 5
-MAX_CAPTION_WORDS = 40
-PADDING, UNKNOWN = 0, 1
 EMBEDDING_SIZE = 256
 TEMPERATURE = 0.05
+# Use None to train on every image.
+TRAIN_CLASSES = ("CAT", "DOG", "COMPUTER", "PEOPLE", "CAR")
 
 # Class name -> caption words that put an image in that class.
 # class_of() uses the first match; keep PEOPLE last so objects take priority.

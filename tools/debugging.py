@@ -1,4 +1,3 @@
-import csv
 import math
 import sys
 from pathlib import Path
@@ -14,46 +13,41 @@ import matplotlib.pyplot as plt
 from matplotlib.offsetbox import AnnotationBbox, OffsetImage
 from PIL import Image
 from sklearn.metrics import ConfusionMatrixDisplay
-from data_processing.caption_data import CLASSES, class_of, tokenise
-from retrieval.caption_retrieval import BATCH_SIZE, device, embed_split, load_encoders
+from common import CLASSES, TRAIN_CLASSES
+from data_processing.caption_data import class_of, load_caption_embeddings, read_caption_rows
+from retrieval.caption_retrieval import device, embed_split, load_encoders
 from training.train_image_to_caption import TEMPERATURE
-from common import DATA_DIR
 
 SPLIT = "val"
 # The TRAIN_CLASSES the model to debug was trained on; None is the model trained on every image.
-MODEL_CLASSES = ("CAT", "DOG")
+MODEL_CLASSES = TRAIN_CLASSES
 # Images that mention none of the CLASSES are OTHER.
 CLASS_NAMES = [*CLASSES, "OTHER"]
 HOVER_PIXELS = 6
 
 
-def read_captions(split):
-    with open(DATA_DIR / f"{split}_meta.csv", newline="") as file:
-        return [(row["image_id"], row["caption"]) for row in csv.DictReader(file)]
-
-
 def true_classes(image_files):
     words = {}
-    for image_id, caption in read_captions(SPLIT):
-        words.setdefault(image_id, set()).update(caption.split())
+    for row in read_caption_rows(SPLIT):
+        words.setdefault(row["image_id"], set()).update(row["caption"].split())
     return torch.tensor([class_of(words[image_file.stem]) for image_file in image_files])
 
 
-def class_embeddings(text_encoder, vocabulary):
-    named = text_encoder(tokenise(list(CLASSES), vocabulary).to(device))
+def class_embeddings(text_encoder):
+    named = text_encoder.encode(list(CLASSES))
     # OTHER has no caption of its own, so it is the mean embedding of the train captions that mention no class.
-    other_captions = [caption for _, caption in read_captions("train") if class_of(set(caption.split())) == len(CLASSES)]
-    other = torch.cat([text_encoder(batch.to(device)) for batch in tokenise(other_captions, vocabulary).split(BATCH_SIZE * 32)])
-    return torch.cat([named, F.normalize(other.mean(dim=0), dim=0).unsqueeze(0)])
+    other_rows = [row for row in read_caption_rows("train") if class_of(set(row["caption"].split())) == len(CLASSES)]
+    other = load_caption_embeddings("train", other_rows)
+    return torch.cat([named, F.normalize(other.mean(dim=0, keepdim=True), dim=-1).to(named.device)])
 
 
 @torch.no_grad()
 def main():
-    image_encoder, text_encoder, vocabulary = load_encoders(MODEL_CLASSES)
+    image_encoder, text_encoder = load_encoders(MODEL_CLASSES)
     image_files, image_embeddings = embed_split(image_encoder, SPLIT, MODEL_CLASSES)
     labels = true_classes(image_files)
 
-    probabilities = (image_embeddings.to(device) @ class_embeddings(text_encoder, vocabulary).T / TEMPERATURE).softmax(dim=1).cpu()
+    probabilities = (image_embeddings.to(device) @ class_embeddings(text_encoder).T / TEMPERATURE).softmax(dim=1).cpu()
     plot_class_circle(image_files, probabilities, labels)
     plot_confusion_matrix(probabilities, labels)
     plt.show()

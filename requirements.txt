@@ -2,7 +2,8 @@ numpy
 speechbrain
 torch
 transformers
+sentence-transformers
 pillow
 matplotlib
-scikit-learn
+scikit-learn>=1.5
 torchsummary

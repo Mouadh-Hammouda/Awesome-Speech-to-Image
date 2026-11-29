@@ -12,14 +12,16 @@ BATCH_SIZE = 128
 device = get_device()
 
 
-def load_encoders(class_names=None):
-    checkpoint = torch.load(model_file(class_names), map_location=device)
-    vocabulary = checkpoint["vocabulary"]
+def load_image_encoder(class_names=None):
+    checkpoint = torch.load(model_file(class_names), map_location="cpu")
     image_encoder = ImageEncoderCNN().to(device)
-    text_encoder = CaptionTextEncoder(len(vocabulary) + 2).to(device)
     image_encoder.load_state_dict(checkpoint["image_encoder"])
-    text_encoder.load_state_dict(checkpoint["text_encoder"])
-    return image_encoder.eval(), text_encoder.eval(), vocabulary
+    return image_encoder.eval(), checkpoint["caption_pca"]
+
+
+def load_encoders(class_names=None):
+    image_encoder, pca = load_image_encoder(class_names)
+    return image_encoder, CaptionTextEncoder(pca, device)
 
 
 @torch.no_grad()

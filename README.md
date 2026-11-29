@@ -42,11 +42,14 @@ python3 data_processing/generate_metadata.py     # data/{train,val}_meta.csv
 
 ```shell
 source .venv/bin/activate
+python3 models/caption_text_encoder.py
 python3 training/train_image_to_caption.py
 python3 retrieval/search_images_by_caption.py
 python3 tools/debugging.py
 python3 tools/semantic_map.py
 ```
+
+Each run of the caption encoder encodes train and validation captions from the CSVs with BGE-M3. It fits PCA on the training vectors, applies it to both splits, and writes `data/train_bge_m3_256.npy` and `data/val_bge_m3_256.npy` in CSV row order. It saves the transform in `data/bge_m3_pca_256.pt` for encoding search queries. Each CNN checkpoint includes its fitted PCA parameters.
 
 The semantic map projects the val images and their captions into one 2-D plot (t-SNE or PCA), coloured by class, and saves it next to the model as `val_semantic_map.png`. Hovering a point shows its image and caption. The model, classes shown, projection method, and class-vote threshold are constants at the top of `tools/semantic_map.py`.
 
@@ -54,7 +57,7 @@ To print the image CNN architecture, run `python3 models/image_cnn.py`.
 
 Caption classes are defined in `common.py`: `CAT`, `DOG`, `PIZZA`, `CAR`, `BUILDING`, `PLANE`, `COMPUTER` (PCs and laptops), and `PEOPLE`. Filtering matches whole caption words and keeps every caption of a matching image. Diagnostic labels use the first matching class in that order, with `OTHER` for unmatched images.
 
-Choose a training subset with `TRAIN_CLASSES` in `training/train_image_to_caption.py`; its current value is `("CAT", "DOG")`. Set `MODEL_CLASSES` in the search or debugging script to the same subset to load that model. Use `None` for a model trained on all images. Adding class keywords does not retrain existing models.
+Choose a training subset with `TRAIN_CLASSES` in `common.py`. Use `None` to train on all images. Search and diagnostic scripts use the same subset by default. The BGE-M3 CNN checkpoints live in `results/image_to_caption_bge_m3/`.
 
 ## Code layout
 
@@ -62,9 +65,9 @@ Choose a training subset with `TRAIN_CLASSES` in `training/train_image_to_captio
 common.py                         Shared settings, paths, and helpers
 models/
     image_cnn.py                  Complete image CNN definition
-    caption_text_encoder.py       Complete caption encoder definition
+    caption_text_encoder.py       BGE-M3, PCA fitting, and caption encoding
 data_processing/
-    caption_data.py               Vocabulary, dataset, and image transforms
+    caption_data.py               Caption vectors, dataset, and image transforms
     download_raw_dataset.py       Dataset downloader
     generate_metadata.py          Metadata preparation
 training/

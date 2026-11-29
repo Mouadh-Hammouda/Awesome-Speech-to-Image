@@ -1,6 +1,5 @@
 """Semantic map: images and their captions projected to 2-D in the shared embedding space, coloured by class."""
 
-import csv
 import signal
 import sys
 from collections import Counter
@@ -17,13 +16,13 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.offsetbox import AnnotationBbox, OffsetImage
 from PIL import Image
-from common import CLASSES, DATA_DIR, model_file
-from data_processing.caption_data import tokenise
-from retrieval.caption_retrieval import BATCH_SIZE, device, embed_split, load_encoders
+from common import CLASSES, TRAIN_CLASSES, model_file
+from data_processing.caption_data import load_caption_embeddings, read_caption_rows
+from retrieval.caption_retrieval import embed_split, load_image_encoder
 
 SPLIT = "val"
 # The TRAIN_CLASSES the model to map was trained on; None is the model trained on every image.
-MODEL_CLASSES = ("CAT", "DOG", "COMPUTER", "PEOPLE", "CAR")
+MODEL_CLASSES = TRAIN_CLASSES
 # Names from common.CLASSES to show, e.g. ("CAT", "DOG"); None shows every class.
 MAP_CLASSES = ("CAT", "DOG", "COMPUTER", "PEOPLE", "CAR")
 # "tsne" separates clusters best; "pca" is instant and needs no scikit-learn.
@@ -35,14 +34,6 @@ HOVER_PIXELS = 6
 THUMBNAIL_SIZE = 200
 TOOLTIP_OFFSET = 130
 HOVER_CAPTIONS = 3
-
-
-def read_captions(split):
-    captions = {}
-    with open(DATA_DIR / f"{split}_meta.csv", newline="") as file:
-        for row in csv.DictReader(file):
-            captions.setdefault(row["image_id"], []).append(row["caption"])
-    return captions
 
 
 def image_class(captions):
@@ -69,36 +60,33 @@ def project(points):
     return TSNE(n_components=2, perplexity=PERPLEXITY, init="pca", random_state=0).fit_transform(points.numpy())
 
 
-@torch.no_grad()
-def embed_captions(text_encoder, vocabulary, captions):
-    batches = tokenise(captions, vocabulary).split(BATCH_SIZE * 32)
-    return torch.cat([text_encoder(batch.to(device)) for batch in batches]).cpu()
-
-
 def main():
     class_names = list(MAP_CLASSES or CLASSES)
     unknown = [name for name in class_names if name not in CLASSES]
     if unknown:
         raise SystemExit(f"MAP_CLASSES {unknown} are not in common.CLASSES ({', '.join(CLASSES)})")
 
-    image_encoder, text_encoder, vocabulary = load_encoders(MODEL_CLASSES)
+    image_encoder, _ = load_image_encoder(MODEL_CLASSES)
     image_files, image_embeddings = embed_split(image_encoder, SPLIT, MODEL_CLASSES)
-    captions_of = read_captions(SPLIT)
+    rows_by_image = {}
+    for row in read_caption_rows(SPLIT):
+        rows_by_image.setdefault(row["image_id"], []).append(row)
 
     # Only images with a clear class are mapped, together with all of their captions.
-    image_classes = [image_class(captions_of.get(image_file.stem, [])) for image_file in image_files]
+    image_classes = [image_class([row["caption"] for row in rows_by_image.get(image_file.stem, [])])
+                     for image_file in image_files]
     kept = [image for image, name in enumerate(image_classes) if name in class_names]
     if not kept:
         raise SystemExit(f"No {SPLIT} images have a clear class among {', '.join(class_names)}")
-    caption_texts, caption_images = [], []
+    caption_rows, caption_images = [], []
     for image in kept:
-        for caption in captions_of[image_files[image].stem]:
-            caption_texts.append(caption)
+        for row in rows_by_image[image_files[image].stem]:
+            caption_rows.append(row)
             caption_images.append(image)
 
     image_points = centred(image_embeddings[kept].cpu())
-    caption_points = centred(embed_captions(text_encoder, vocabulary, caption_texts))
-    print(f"projecting {len(kept):,} images and {len(caption_texts):,} captions with {METHOD}...", flush=True)
+    caption_points = centred(load_caption_embeddings(SPLIT, caption_rows))
+    print(f"projecting {len(kept):,} images and {len(caption_rows):,} captions with {METHOD}...", flush=True)
     positions = project(torch.cat([image_points, caption_points]))
     image_positions, caption_positions = positions[:len(kept)], positions[len(kept):]
     image_colours = np.array([class_names.index(image_classes[image]) for image in kept])
@@ -125,8 +113,9 @@ def main():
 
     # Hovering an image shows its first captions; hovering a caption shows that caption and its image.
     hover_images = [image_files[image] for image in kept + caption_images]
-    hover_texts = ["\n".join(caption.capitalize() for caption in captions_of[image_files[image].stem][:HOVER_CAPTIONS]) for image in kept]
-    hover_texts += [caption.capitalize() for caption in caption_texts]
+    hover_texts = ["\n".join(row["caption"].capitalize() for row in rows_by_image[image_files[image].stem][:HOVER_CAPTIONS])
+                   for image in kept]
+    hover_texts += [row["caption"].capitalize() for row in caption_rows]
     show_on_hover(figure, axis, positions, hover_images, hover_texts)
     wake_timer = close_on_ctrl_c(figure)
     plt.show()
