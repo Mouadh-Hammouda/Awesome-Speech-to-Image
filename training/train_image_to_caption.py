@@ -23,7 +23,7 @@ from common import CLASSES, EMBEDDING_SIZE, IMAGE_SIZE, RESULTS_DIR, get_device
 from training.console import TrainingDisplay, print_block
 from training.metrics import RECALL_KS, class_confusion, retrieval_metrics
 from tools.image.plot_training import plot_confusion, plot_runs
-from models.image_cnn import CONVS_PER_BLOCK, HEAD, ImageEncoderCNN, load_saved
+from models.image_cnn import CONVS_PER_BLOCK, HEAD, ImageEncoderCNN, ResNetEncoder, load_saved
 
 EPOCHS = 80
 # The learning rate rises linearly over these epochs, then follows a cosine curve down to zero.
@@ -70,6 +70,9 @@ def parse_options():
     parser.add_argument("--symmetric", action="store_true", default=SYMMETRIC_LOSS, help="also train image -> caption")
     parser.add_argument("--convs-per-block", type=int, default=CONVS_PER_BLOCK, help="convolutions in each of the 4 blocks")
     parser.add_argument("--head", choices=("linear", "mlp"), default=HEAD, help="head after the pooling: one linear layer, or an MLP with dropout")
+    parser.add_argument("--arch", choices=("plain", "resnet"), default="plain", help="plain CNN, or the ResNet-style CNN under the same input, head and space")
+    parser.add_argument("--imagenet-scaling", action="store_true", help="ResNet-style only: scale the input with the ImageNet mean and std (as the first ResNet runs)")
+    parser.add_argument("--checkpoint-blocks", action="store_true", help="ResNet-style only: rerun each block in the backward pass to save GPU memory (same result, slower)")
     return parser.parse_args()
 
 
@@ -251,7 +254,11 @@ def main():
     print("Loading data...", end="\r", flush=True)
     train_data, val_data = CaptionSplit("train"), CaptionSplit("val")
 
-    model = ImageEncoderCNN(image_size=options.image_size, convs_per_block=options.convs_per_block, head=options.head)
+    if options.arch == "resnet":
+        model = ResNetEncoder(image_size=options.image_size, head=options.head, input_scaling="imagenet" if options.imagenet_scaling else "unit")
+        model.checkpoint_blocks = options.checkpoint_blocks
+    else:
+        model = ImageEncoderCNN(image_size=options.image_size, convs_per_block=options.convs_per_block, head=options.head)
     model = model.to(device).to(memory_format=torch.channels_last)
     settings = run_settings(model)
     ema_model = AveragedModel(model, multi_avg_fn=get_ema_multi_avg_fn(EMA_DECAY), use_buffers=True)
@@ -266,8 +273,7 @@ def main():
         "model": f"{sum(p.numel() for p in model.parameters()):,} parameters, {EMBEDDING_SIZE}-d output, on {device}",
         "architecture": model.architecture()["name"],
         "channels": model.channels,
-        "convs per block": model.convs_per_block,
-        "dilations": model.dilations,
+        **({"convs per block": model.convs_per_block, "dilations": model.dilations} if model.arch == "plain" else {"drop path": model.drop_path, "input scaling": model.input_scaling, "checkpointing": model.checkpoint_blocks}),
         "head": model.head_type,
         "input": f"{model.image_size} x {model.image_size}",
         "loss": settings["training"]["loss"],
@@ -321,9 +327,9 @@ def main():
             is_best = val[BEST_METRIC] > best_recall
             if is_best:
                 best_recall = val[BEST_METRIC]
-                torch.save({"model": ema_model.module.state_dict(), "arch": model.arch, "dilations": model.dilations, "image_size": model.image_size, "convs_per_block": model.convs_per_block, "head": model.head_type, "settings": settings, "metrics": {"epoch": epoch, **val}}, output_file)
+                torch.save({"model": ema_model.module.state_dict(), "arch": model.arch, "dilations": model.dilations, "image_size": model.image_size, "convs_per_block": model.convs_per_block, "head": model.head_type, "input_scaling": getattr(model, "input_scaling", "unit"), "settings": settings, "metrics": {"epoch": epoch, **val}}, output_file)
                 write_run_config(folder, settings, {"epoch": epoch, **val})
-            torch.save({"model": model.state_dict(), "arch": model.arch, "dilations": model.dilations, "convs_per_block": model.convs_per_block, "head": model.head_type, "settings": settings, "ema_model": ema_model.state_dict(), "logit_scale": logit_scale.item(), "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(), "scaler": scaler.state_dict(), "epoch": epoch, "best_recall": best_recall}, checkpoint_file)
+            torch.save({"model": model.state_dict(), "arch": model.arch, "dilations": model.dilations, "convs_per_block": model.convs_per_block, "head": model.head_type, "input_scaling": getattr(model, "input_scaling", "unit"), "settings": settings, "ema_model": ema_model.state_dict(), "logit_scale": logit_scale.item(), "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(), "scaler": scaler.state_dict(), "epoch": epoch, "best_recall": best_recall}, checkpoint_file)
             display.epoch_done(epoch_seconds, train_loss, train, val, is_best)
 
     # Also made when the script is run again on a finished run, which only loads the checkpoint and skips training.

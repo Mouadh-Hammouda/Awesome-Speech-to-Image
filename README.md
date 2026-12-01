@@ -70,6 +70,17 @@ python3 tools/image/plot_training.py
 - Every run folder has a `run_config.json` (architecture, settings, best val result), `training_metrics.csv`, `training_curves.png` and `val_confusion_matrix.png`. `compare_runs.py` lists all runs in one table.
 - Search ranks images by plain cosine similarity, exactly as in val evaluation.
 
+## ResNet-style CNN
+
+- `--arch resnet` (`ResNetEncoder` in `models/image_cnn.py`): a stem and 4 stages of 2 residual blocks, widths 80/160/320/640, drop path 0.1, in the same 256-d space and recipe as the plain CNN.
+- `--head mlp` gives it the MLP head, `--imagenet-scaling` scales the input with the ImageNet mean and std, and `--checkpoint-blocks` reruns each block in the backward pass (needed for 224 px on a 4 GB GPU).
+- `resnet_128px_256d` (128 px, linear head, 17.59M parameters): val R@1 13.18, level with the plain CNN with a linear head (13.74).
+
+```shell
+python3 training/train_image_to_caption.py --name resnet_128px_256d --arch resnet --head linear
+python3 training/train_image_to_caption.py --name resnet_224px_256d --arch resnet --image-size 224 --head mlp --imagenet-scaling --checkpoint-blocks
+```
+
 ## Metrics
 
 - `t2i` caption → image, `i2t` image → caption: Recall@1/5/10; `t2i` also MRR and median rank.

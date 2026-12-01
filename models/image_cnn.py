@@ -8,6 +8,7 @@ if __package__ in (None, ""):
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
 
 from common import EMBEDDING_SIZE, IMAGE_SIZE
 
@@ -23,6 +24,13 @@ CONVS_PER_BLOCK = 2
 HEAD = "mlp"
 # MLP head: linear to twice the last channels, batch norm, ReLU, dropout, linear into the caption space.
 MLP_DROPOUT = 0.5
+# ResNet-style CNN (--arch resnet): the body of the earlier ResNet runs (hard_targets), under the plain CNN's input, head and caption space.
+RESNET_WIDTHS = (80, 160, 320, 640)
+RESNET_STEM_WIDTH = 32
+# The chance of skipping a residual block rises linearly to this over the network (0.1 in hard_targets).
+RESNET_DROP_PATH = 0.1
+# Input scaling "imagenet" (as the first ResNet runs): subtract the ImageNet mean and divide by its std instead of only dividing by 255.
+IMAGENET_MEAN, IMAGENET_STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
 
 
 def saved_dilations(checkpoint):
@@ -37,9 +45,11 @@ def saved_channels(checkpoint):
 
 
 def load_saved(checkpoint):
-    # The model a checkpoint was trained as: its dilations, channels, input size, convs per block and head, with its weights.
+    # The model a checkpoint was trained as: its architecture, dilations, channels, input size, convs per block and head, with its weights.
     if checkpoint.get("arch") == "resnet":
-        raise ValueError("A ResNet-style checkpoint: load it from the ResNet branch.")
+        model = ResNetEncoder(checkpoint.get("image_size", 128), head=checkpoint.get("head") or "linear", input_scaling=checkpoint.get("input_scaling", "unit"))
+        model.load_state_dict(checkpoint["model"])
+        return model
     model = ImageEncoderCNN(saved_dilations(checkpoint), saved_channels(checkpoint), checkpoint.get("image_size", 128), checkpoint.get("convs_per_block", 1), checkpoint.get("head", "linear"))
     model.load_state_dict(checkpoint["model"])
     return model
@@ -96,6 +106,87 @@ def head_text(head, inputs):
     if head == "mlp":
         return f"global average pooling, MLP {inputs} -> {2 * inputs} (batch norm, ReLU, dropout {MLP_DROPOUT}) -> {EMBEDDING_SIZE}, L2 norm"
     return f"global average pooling, linear {inputs} -> {EMBEDDING_SIZE}, L2 norm"
+
+
+def conv_bn(in_channels, out_channels, stride=1):
+    return nn.Sequential(nn.Conv2d(in_channels, out_channels, 3, stride, 1, bias=False), nn.BatchNorm2d(out_channels))
+
+
+class ResidualBlock(nn.Module):
+    # conv 3x3, BN, ReLU, conv 3x3, BN, plus a shortcut (average pool and 1x1 conv when the size changes), then ReLU.
+    def __init__(self, in_channels, out_channels, stride, drop_path=0.0):
+        super().__init__()
+        self.drop_path = drop_path
+        self.conv1 = conv_bn(in_channels, out_channels, stride)
+        self.conv2 = conv_bn(out_channels, out_channels)
+        self.shortcut = nn.Identity()
+        if stride != 1 or in_channels != out_channels:
+            self.shortcut = nn.Sequential(nn.AvgPool2d(stride) if stride != 1 else nn.Identity(), nn.Conv2d(in_channels, out_channels, 1, bias=False), nn.BatchNorm2d(out_channels))
+
+    def forward(self, x):
+        residual = self.conv2(F.relu(self.conv1(x)))
+        if self.training and self.drop_path:
+            # Drop path: skips the whole block for some images, rescaling the kept ones.
+            keep = 1 - self.drop_path
+            residual = residual * (torch.rand(len(x), 1, 1, 1, device=x.device) < keep).to(residual.dtype) / keep
+        return F.relu(residual + self.shortcut(x))
+
+
+class ResNetEncoder(nn.Module):
+    # A ResNet-style CNN: stem, four stages of two residual blocks (the first of each stage halves the image), average pooling, one linear layer.
+    arch = "resnet"
+
+    def __init__(self, image_size=IMAGE_SIZE, widths=RESNET_WIDTHS, drop_path=RESNET_DROP_PATH, head="linear", input_scaling="unit"):
+        super().__init__()
+        self.image_size, self.channels, self.drop_path, self.head_type, self.input_scaling = image_size, tuple(widths), drop_path, head, input_scaling
+        # Memory only, not a model setting: the backward pass reruns each block instead of storing its activations.
+        self.checkpoint_blocks = False
+        mean, std = (IMAGENET_MEAN, IMAGENET_STD) if input_scaling == "imagenet" else ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
+        self.register_buffer("mean", torch.tensor(mean).view(1, 3, 1, 1), persistent=False)
+        self.register_buffer("std", torch.tensor(std).view(1, 3, 1, 1), persistent=False)
+        # Plain-CNN settings that don't apply here.
+        self.dilations = self.convs_per_block = None
+        self.stem = nn.Sequential(conv_bn(3, RESNET_STEM_WIDTH, stride=2), nn.ReLU(), conv_bn(RESNET_STEM_WIDTH, RESNET_STEM_WIDTH), nn.ReLU())
+        blocks, channels = [], RESNET_STEM_WIDTH
+        for width in widths:
+            for index in range(2):
+                blocks.append(ResidualBlock(channels, width, stride=2 if index == 0 else 1, drop_path=drop_path * (len(blocks) + 1) / (2 * len(widths))))
+                channels = width
+        self.blocks = nn.Sequential(*blocks)
+        layers = head_layers(head, channels)
+        # A single linear layer stays a bare module, so the earlier checkpoints' weight names still match.
+        self.head = layers[0] if len(layers) == 1 else nn.Sequential(*layers)
+        for module in self.modules():
+            if isinstance(module, nn.Conv2d):
+                nn.init.kaiming_normal_(module.weight, mode="fan_out", nonlinearity="relu")
+            if isinstance(module, ResidualBlock):
+                # Every block starts as the identity.
+                nn.init.zeros_(module.conv2[1].weight)
+
+    def architecture(self):
+        return {
+            "name": "ResNet-style, 4 stages x 2 residual blocks",
+            "blocks": "stem 2 x (conv 3x3, BN, ReLU), first stride 2; residual block: conv 3x3, BN, ReLU, conv 3x3, BN + shortcut, ReLU",
+            "channels": list(self.channels),
+            "drop path": self.drop_path,
+            "head": head_text(self.head_type, self.channels[-1]),
+            "input scaling": "ImageNet mean and std" if self.input_scaling == "imagenet" else "0-255 -> 0-1",
+            "input": f"{self.image_size} x {self.image_size}",
+            "output": EMBEDDING_SIZE,
+            "parameters": sum(p.numel() for p in self.parameters()),
+        }
+
+    def forward(self, images):
+        # 0 - 255 -> 0.0 - 1.0, then (for "imagenet") the ImageNet mean and std.
+        x = (images.float() / 255 - self.mean) / self.std
+        if self.training and self.checkpoint_blocks:
+            # The backward pass reruns each block, replaying its drop-path choices.
+            x = checkpoint(self.stem, x, use_reentrant=False)
+            for block in self.blocks:
+                x = checkpoint(block, x, use_reentrant=False)
+        else:
+            x = self.blocks(self.stem(x))
+        return F.normalize(self.head(x.mean(dim=(2, 3))), dim=-1)
 
 
 if __name__ == "__main__":
