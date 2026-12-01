@@ -27,6 +27,15 @@ def main_class(captions):
     return best if clear else None
 
 
+def image_classes(rows, caption_images, image_count):
+    # Each image's classes (one column per class in CLASSES) from the words of its captions, and its one main class (len(CLASSES) = OTHER).
+    image_captions = [[] for _ in range(image_count)]
+    for row, image in zip(rows, caption_images.tolist()):
+        image_captions[image].append(set(row["caption"].split()))
+    main_classes = [main_class(captions) for captions in image_captions]
+    return torch.tensor([class_labels(captions) for captions in image_captions]), torch.tensor([len(CLASSES) if index is None else index for index in main_classes])
+
+
 class CaptionSplit:
     # Images are the uint8 arrays from cache_images.py, read from disk as needed; captions are the reduced BGE-M3 vectors from reduce_caption_features.py.
     def __init__(self, split):
@@ -41,14 +50,8 @@ class CaptionSplit:
         self.caption_images = torch.tensor([image_index[row["image_id"]] for row in rows])
         self.captions = torch.from_numpy(np.load(caption_file(split))).float()
         self.images = np.load(FEATURES_DIR / f"{split}_images_{CACHE_SIZE}.npy", mmap_mode="r")
-        # Each image's classes (one column per class in CLASSES) from the words of its captions, for the class-level metrics.
-        image_captions = [[] for _ in image_ids]
-        for row, image in zip(rows, self.caption_images.tolist()):
-            image_captions[image].append(set(row["caption"].split()))
-        self.image_classes = torch.tensor([class_labels(captions) for captions in image_captions])
-        # One class per image for the confusion matrix: main_class, or len(CLASSES) (OTHER) when there is none.
-        main_classes = [main_class(captions) for captions in image_captions]
-        self.image_main_classes = torch.tensor([len(CLASSES) if index is None else index for index in main_classes])
+        # Classes for the class-level metrics (several per image) and the confusion matrix (one per image, OTHER when there is none).
+        self.image_classes, self.image_main_classes = image_classes(rows, self.caption_images, len(image_ids))
 
     def __len__(self):
         return len(self.images)

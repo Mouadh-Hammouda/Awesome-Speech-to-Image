@@ -14,6 +14,37 @@ def recall(scores, is_match):
     return [100.0 * hits[:, :k].any(dim=1).float().mean().item() for k in RECALL_KS]
 
 
+def ranking_metrics(scores, targets):
+    # Recall@k, MRR and median rank when each query (a row of scores) has exactly one right item, at index targets[row].
+    ranks = (scores > scores.gather(1, targets[:, None])).sum(dim=1) + 1
+    metrics = {f"R@{k}": 100.0 * (ranks <= k).float().mean().item() for k in RECALL_KS}
+    metrics["MRR"] = (1.0 / ranks).mean().item()
+    metrics["median rank"] = ranks.float().median().item()
+    return metrics
+
+
+def class_precision(scores, query_classes, item_classes, class_names, prefix="class"):
+    # For the queries of each class: the share of their top-k items that have that class too, and that share divided by chance (lift).
+    # query_classes and item_classes are boolean (rows, classes) matrices; a row can have several classes or none.
+    top_share = item_classes[scores.topk(PRECISION_K, dim=1).indices].float().mean(dim=1)
+    metrics, precisions, lifts = {}, [], []
+    for index, name in enumerate(class_names):
+        queries = query_classes[:, index]
+        if not queries.any():
+            continue
+        precision = top_share[queries, index].mean().item()
+        lift = precision / item_classes[:, index].float().mean().item()
+        metrics[f"{prefix} P@{PRECISION_K} {name}"] = 100.0 * precision
+        metrics[f"{prefix} lift@{PRECISION_K} {name}"] = lift
+        if name not in NOT_AVERAGED:
+            precisions.append(100.0 * precision)
+            lifts.append(lift)
+    # Averaged over classes, so frequent classes do not hide rare ones.
+    metrics[f"{prefix} P@{PRECISION_K}"] = sum(precisions) / len(precisions)
+    metrics[f"{prefix} lift@{PRECISION_K}"] = sum(lifts) / len(lifts)
+    return metrics
+
+
 def effective_rank(embeddings):
     # exp(entropy) of the normalised singular values: how many dimensions the embeddings really use.
     # Near 1 means the embeddings have collapsed onto one direction; near the embedding size means they are spread out.
@@ -57,24 +88,6 @@ def retrieval_metrics(caption_embeddings, image_embeddings, caption_images, imag
     metrics["t2i neg cos"] = ((scores.sum() - true_scores.sum()) / (scores.numel() - len(scores))).item()
     metrics["image effective rank"] = effective_rank(image_embeddings)
 
-    # Class precision. image_classes is a boolean (images, classes) matrix, and an image can have several classes.
-    # For the captions of the images of a class: the share of their top-k images that have that class too.
-    # Lift divides it by the class's share of all images, which is what a random top-k would score: 1 is chance level.
-    query_classes = image_classes[caption_images]
-    top_share = image_classes[scores.topk(PRECISION_K, dim=1).indices].float().mean(dim=1)
-    precisions, lifts = [], []
-    for index, name in enumerate(class_names):
-        queries = query_classes[:, index]
-        if not queries.any():
-            continue
-        precision = top_share[queries, index].mean().item()
-        lift = precision / image_classes[:, index].float().mean().item()
-        metrics[f"class P@{PRECISION_K} {name}"] = 100.0 * precision
-        metrics[f"class lift@{PRECISION_K} {name}"] = lift
-        if name not in NOT_AVERAGED:
-            precisions.append(100.0 * precision)
-            lifts.append(lift)
-    # Averaged over classes, so frequent classes do not hide rare ones.
-    metrics[f"class P@{PRECISION_K}"] = sum(precisions) / len(precisions)
-    metrics[f"class lift@{PRECISION_K}"] = sum(lifts) / len(lifts)
+    # Class precision: for the captions of the images of a class, the share of their top-k images that have that class too.
+    metrics.update(class_precision(scores, image_classes[caption_images], image_classes, class_names))
     return metrics

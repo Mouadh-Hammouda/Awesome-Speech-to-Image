@@ -2,7 +2,9 @@ import os
 
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")  # must be set before torch is imported
 
+import argparse
 import csv
+import json
 import math
 import sys
 import time
@@ -15,14 +17,13 @@ if __package__ in (None, ""):
 import torch
 import torch.nn.functional as F
 from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
-from data_processing.augment import augment, resize
+from data_processing.augment import MIN_CROP_AREA, augment, resize
 from data_processing.caption_data import CaptionSplit
-from common import CLASSES, EMBEDDING_SIZE, IMAGE_SIZE, get_device, model_file
-from retrieval.improved_search import embed_for_search, hubness, search_scores
+from common import CLASSES, EMBEDDING_SIZE, IMAGE_SIZE, RESULTS_DIR, get_device
 from training.console import TrainingDisplay, print_block
-from training.metrics import RECALL_KS, class_confusion, recall, retrieval_metrics
-from tools.plot_training import plot_confusion, plot_runs
-from models.image_cnn import DILATIONS, ImageEncoderCNN, saved_dilations
+from training.metrics import RECALL_KS, class_confusion, retrieval_metrics
+from tools.image.plot_training import plot_confusion, plot_runs
+from models.image_cnn import CONVS_PER_BLOCK, HEAD, ImageEncoderCNN, load_saved
 
 EPOCHS = 80
 # The learning rate rises linearly over these epochs, then follows a cosine curve down to zero.
@@ -42,6 +43,8 @@ MIN_TEMPERATURE = 0.01
 # 0 gives plain one-hot targets. With 0.5 about 16% of the target goes to other images on average, more only where they fit as well.
 # With an earlier ResNet-style CNN, 0.5 narrowed the train/val gap but lowered val R@1 (17.9 vs 18.2), so it is off.
 SOFT_TARGET_WEIGHT = 0.0
+# Also trains image -> caption and averages both directions; False trains caption -> image alone (all runs so far).
+SYMMETRIC_LOSS = False
 # How sharply the teacher prefers the most similar images; in the full 1024-d space caption cosines are about 0.66 to the same image's other captions and 0 to unrelated ones.
 SOFT_TARGET_TEMPERATURE = 0.05
 # Train images (and their captions) scored each epoch, to compare train and val recall; about the size of val.
@@ -56,6 +59,45 @@ device = get_device()
 
 def weight_shapes(state):
     return {name: value.shape for name, value in state.items()}
+
+
+def parse_options():
+    # Each option overrides one setting above for this run only; the run's folder records every setting in run_config.json.
+    parser = argparse.ArgumentParser(description="Train the image CNN into the caption space.")
+    parser.add_argument("--name", help=f"train into {RESULTS_DIR}_<name>/ instead of {RESULTS_DIR}/")
+    parser.add_argument("--weight-decay", type=float, default=WEIGHT_DECAY)
+    parser.add_argument("--image-size", type=int, default=IMAGE_SIZE, help="input side in pixels (images are cached at 224)")
+    parser.add_argument("--symmetric", action="store_true", default=SYMMETRIC_LOSS, help="also train image -> caption")
+    parser.add_argument("--convs-per-block", type=int, default=CONVS_PER_BLOCK, help="convolutions in each of the 4 blocks")
+    parser.add_argument("--head", choices=("linear", "mlp"), default=HEAD, help="head after the pooling: one linear layer, or an MLP with dropout")
+    return parser.parse_args()
+
+
+def run_settings(model):
+    # The network and everything that decides how it is trained; a run can only be resumed with the same settings.
+    return {
+        "architecture": model.architecture(),
+        "training": {
+            "loss": "caption -> image and image -> caption, averaged" if SYMMETRIC_LOSS else "caption -> image (one-sided)",
+            "soft target weight": SOFT_TARGET_WEIGHT,
+            "epochs": EPOCHS,
+            "batch": f"{BATCH_SIZE} images with all their captions",
+            "learning rate": LEARNING_RATE,
+            "warmup epochs": WARMUP_EPOCHS,
+            "weight decay": WEIGHT_DECAY,
+            "EMA decay": EMA_DECAY,
+            "augmentation": f"random crop (min area {MIN_CROP_AREA}), flip, colour jitter, grayscale, random erasing",
+        },
+        "caption space": f"BGE-M3 1024-d, centred, PCA to {EMBEDDING_SIZE}-d (frozen)",
+    }
+
+
+def write_run_config(folder, settings, best=None):
+    # One readable file per run folder: what was trained, and its best val result so far.
+    config = {"run": folder.name, **settings}
+    if best:
+        config["best val"] = {"epoch": best["epoch"], **{key: round(best[key], 2) for key in ("t2i R@1", "t2i R@5", "t2i R@10", "i2t R@1", "t2i MRR")}}
+    (folder / "run_config.json").write_text(json.dumps(config, indent=2) + "\n")
 
 
 def make_optimizer(model, logit_scale):
@@ -92,12 +134,22 @@ def soft_targets(captions, caption_images, image_count):
     return SOFT_TARGET_WEIGHT * teacher + (1 - SOFT_TARGET_WEIGHT) * F.one_hot(caption_images, image_count).float()
 
 
+def image_to_caption_loss(scores, caption_images):
+    # Each image picks its own captions; its other captions are left out of the comparison for each one.
+    scores = scores.T
+    own = caption_images[None, :] == torch.arange(len(scores), device=scores.device)[:, None]
+    others = torch.logsumexp(scores.masked_fill(own, float("-inf")), dim=1, keepdim=True)
+    return -(scores - torch.logaddexp(scores, others))[own].mean()
+
+
 def caption_to_image_loss(image_embeddings, captions, caption_images, logit_scale):
-    # Each caption (a row of scores) must pick its own image out of the batch's images; the other direction is not trained.
+    # Each caption (a row of scores) must pick its own image out of the batch's images.
     # Returns the training loss (cross-entropy with soft targets) and the plain one-hot loss, which is logged for comparison.
     scores = logit_scale.exp() * captions @ image_embeddings.T
     log_probabilities = scores.log_softmax(dim=1)
     loss = -(soft_targets(captions, caption_images, len(image_embeddings)) * log_probabilities).sum(dim=1).mean()
+    if SYMMETRIC_LOSS:
+        loss = (loss + image_to_caption_loss(scores, caption_images)) / 2
     return loss, F.nll_loss(log_probabilities, caption_images)
 
 
@@ -108,7 +160,7 @@ def train_epoch(model, ema_model, logit_scale, optimizer, scheduler, scaler, dat
         # A smaller last batch would have fewer negatives than the others.
         if len(images) < BATCH_SIZE:
             continue
-        batch_images = augment(data.load_images(images).to(device, non_blocking=True))
+        batch_images = augment(data.load_images(images).to(device, non_blocking=True), model.image_size)
         captions, caption_images = data.batch_captions(images)
         with torch.autocast(device.type, dtype=torch.float16, enabled=device.type == "cuda"):
             image_embeddings = model(batch_images)
@@ -134,7 +186,7 @@ def embed_images(model, data, image_count):
     model.eval()
     embeddings = []
     for indices in torch.arange(image_count).split(BATCH_SIZE):
-        batch = resize(data.load_images(indices).to(device))
+        batch = resize(data.load_images(indices).to(device), model.image_size)
         with torch.autocast(device.type, dtype=torch.float16, enabled=device.type == "cuda"):
             # An image and its mirror image give one embedding together.
             embedding = model(batch).float() + model(batch.flip(-1)).float()
@@ -168,18 +220,7 @@ def evaluate(model, data, logit_scale, max_images=None):
 
 def load_best_model(model_path):
     saved = torch.load(model_path, map_location=device)
-    model = ImageEncoderCNN(saved_dilations(saved)).to(device).to(memory_format=torch.channels_last)
-    model.load_state_dict(saved["model"])
-    return model, saved["metrics"]
-
-
-@torch.no_grad()
-def improved_search_recall(model, data, train_captions):
-    # Recall as the search window ranks images. It is only reported: the best epoch is still chosen by the plain val recall.
-    images = embed_for_search(model, data, device)
-    scores = search_scores(data.captions.to(device), images, hubness(images, train_captions))
-    is_match = data.caption_images.to(device)[:, None] == torch.arange(len(images), device=device)
-    return recall(scores, is_match)
+    return load_saved(saved).to(device).to(memory_format=torch.channels_last), saved["metrics"]
 
 
 @torch.no_grad()
@@ -201,12 +242,18 @@ def log_metrics(log_file, row):
 
 
 def main():
-    output_file = model_file()
+    global WEIGHT_DECAY, SYMMETRIC_LOSS
+    options = parse_options()
+    WEIGHT_DECAY, SYMMETRIC_LOSS = options.weight_decay, options.symmetric
+    folder = RESULTS_DIR.with_name(f"{RESULTS_DIR.name}_{options.name}") if options.name else RESULTS_DIR
+    output_file = folder / "model.pt"
     output_file.parent.mkdir(parents=True, exist_ok=True)
     print("Loading data...", end="\r", flush=True)
     train_data, val_data = CaptionSplit("train"), CaptionSplit("val")
 
-    model = ImageEncoderCNN().to(device).to(memory_format=torch.channels_last)
+    model = ImageEncoderCNN(image_size=options.image_size, convs_per_block=options.convs_per_block, head=options.head)
+    model = model.to(device).to(memory_format=torch.channels_last)
+    settings = run_settings(model)
     ema_model = AveragedModel(model, multi_avg_fn=get_ema_multi_avg_fn(EMA_DECAY), use_buffers=True)
     # Learned as a log, so the temperature stays positive.
     logit_scale = torch.nn.Parameter(torch.tensor(math.log(1 / INITIAL_TEMPERATURE), device=device))
@@ -217,7 +264,14 @@ def main():
     print_block("Training the image CNN", {
         "images": f"{len(train_data):,} train, {len(val_data):,} val",
         "model": f"{sum(p.numel() for p in model.parameters()):,} parameters, {EMBEDDING_SIZE}-d output, on {device}",
-        "dilations": DILATIONS,
+        "architecture": model.architecture()["name"],
+        "channels": model.channels,
+        "convs per block": model.convs_per_block,
+        "dilations": model.dilations,
+        "head": model.head_type,
+        "input": f"{model.image_size} x {model.image_size}",
+        "loss": settings["training"]["loss"],
+        "weight decay": WEIGHT_DECAY,
         "folder": f"{output_file.parent}/",
     })
 
@@ -229,8 +283,8 @@ def main():
         checkpoint = torch.load(checkpoint_file, map_location=device)
         if "ema_model" not in checkpoint or weight_shapes(checkpoint["model"]) != weight_shapes(model.state_dict()):
             raise SystemExit(f"{checkpoint_file} is from another model or an older version of this script; move it (and the model next to it) away to start a new run.")
-        if saved_dilations(checkpoint) != DILATIONS:
-            raise SystemExit(f"{checkpoint_file} was trained with dilations {saved_dilations(checkpoint)}, but models/image_cnn.py now has {DILATIONS}; set them back to resume, or move the folder away to start a new run.")
+        if checkpoint.get("settings") != settings:
+            raise SystemExit(f"{checkpoint_file} was trained with other settings (see {folder / 'run_config.json'}); use the same ones to resume, or another --name to start a new run.")
         model.load_state_dict(checkpoint["model"])
         ema_model.load_state_dict(checkpoint["ema_model"])
         logit_scale.data.fill_(checkpoint["logit_scale"])
@@ -242,6 +296,8 @@ def main():
         if start_epoch <= EPOCHS:
             print(f"Resuming at epoch {start_epoch}, best val R@1 so far: {best_recall:.1f}")
 
+    if start_epoch == 1:
+        write_run_config(folder, settings)
     run_start = time.monotonic()
     if start_epoch <= EPOCHS:
         print("recall = % of captions that find their image in the top k")
@@ -265,21 +321,20 @@ def main():
             is_best = val[BEST_METRIC] > best_recall
             if is_best:
                 best_recall = val[BEST_METRIC]
-                torch.save({"model": ema_model.module.state_dict(), "dilations": DILATIONS, "image_size": IMAGE_SIZE, "metrics": {"epoch": epoch, **val}}, output_file)
-            torch.save({"model": model.state_dict(), "dilations": DILATIONS, "ema_model": ema_model.state_dict(), "logit_scale": logit_scale.item(), "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(), "scaler": scaler.state_dict(), "epoch": epoch, "best_recall": best_recall}, checkpoint_file)
+                torch.save({"model": ema_model.module.state_dict(), "arch": model.arch, "dilations": model.dilations, "image_size": model.image_size, "convs_per_block": model.convs_per_block, "head": model.head_type, "settings": settings, "metrics": {"epoch": epoch, **val}}, output_file)
+                write_run_config(folder, settings, {"epoch": epoch, **val})
+            torch.save({"model": model.state_dict(), "arch": model.arch, "dilations": model.dilations, "convs_per_block": model.convs_per_block, "head": model.head_type, "settings": settings, "ema_model": ema_model.state_dict(), "logit_scale": logit_scale.item(), "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(), "scaler": scaler.state_dict(), "epoch": epoch, "best_recall": best_recall}, checkpoint_file)
             display.epoch_done(epoch_seconds, train_loss, train, val, is_best)
 
     # Also made when the script is run again on a finished run, which only loads the checkpoint and skips training.
     confusion_file = output_file.with_name("val_confusion_matrix.png")
     best_model, best = load_best_model(output_file)
     save_confusion_matrix(best_model, best, val_data, confusion_file)
-    improved = improved_search_recall(best_model, val_data, train_data.captions)
     print()
     title = f"Finished in {(time.monotonic() - run_start) / 60:.0f} min" if start_epoch <= EPOCHS else "Already finished, nothing to train"
     print_block(title, {
         "best epoch": best["epoch"],
         "val recall": "   ".join(f"@{k} {best[f't2i R@{k}']:.1f}" for k in RECALL_KS),
-        "with search": "   ".join(f"@{k} {value:.1f}" for k, value in zip(RECALL_KS, improved)),
         "model": output_file,
         "curves": output_file.with_name("training_curves.png"),
         "confusion": confusion_file,

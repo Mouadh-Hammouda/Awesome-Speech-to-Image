@@ -5,9 +5,9 @@ import signal
 import sys
 from pathlib import Path
 
-# Allow direct execution from the repository root: python3 tools/semantic_map.py.
+# Allow direct execution from the repository root: python3 tools/image/semantic_map.py.
 if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import numpy as np
 import torch

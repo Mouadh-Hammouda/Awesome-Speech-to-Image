@@ -12,5 +12,5 @@ __pycache__/
 data/
 results/*
 
-# Model related
-wav2vec2_checkpoints/
+# Training logs
+logs/

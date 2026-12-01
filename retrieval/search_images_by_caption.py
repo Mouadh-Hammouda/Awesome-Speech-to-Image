@@ -8,72 +8,56 @@ if __package__ in (None, ""):
 import torch
 import matplotlib.pyplot as plt
 from matplotlib.widgets import RadioButtons, TextBox
-from PIL import Image
 from models.caption_text_encoder import CaptionTextEncoder
-from common import FEATURES_DIR, RAW_DIR
-from retrieval.caption_retrieval import device, load_image_encoder
-from retrieval.improved_search import search_index, search_scores
+from retrieval.caption_retrieval import device, embed_split, load_image_encoder
+from retrieval.result_grid import image_captions, make_window, set_status, show_results
 
 SEARCH_SPLITS = ("val", "train")
 TOP_K = 10
-GRID_ROWS, GRID_COLUMNS = 2, 5
 
 
 @torch.no_grad()
-def find_matches(caption, text_encoder, image_embeddings, image_hubness):
-    scores = search_scores(text_encoder.embed([caption]).to(device), image_embeddings, image_hubness)
+def find_matches(caption, text_encoder, image_embeddings):
+    # The TOP_K best images for a typed caption and their cosine scores, as in val evaluation.
+    scores = text_encoder.embed([caption]).to(device) @ image_embeddings.T
     top_scores, top_images = scores[0].topk(min(TOP_K, len(image_embeddings)))
     return top_images.tolist(), top_scores.tolist()
 
 
 def load_split(image_encoder, split):
-    image_ids = (FEATURES_DIR / f"{split}_image_ids.txt").read_text().split()
-    return [RAW_DIR / split / f"{image_id}.jpg" for image_id in image_ids], *search_index(image_encoder, split, device)
-
-
-def show_matches(axes, image_files, scores):
-    for axis in axes.flat:
-        axis.clear()
-        axis.axis("off")
-    for rank, (axis, image_file, score) in enumerate(zip(axes.flat, image_files, scores), start=1):
-        axis.imshow(Image.open(image_file).convert("RGB"))
-        axis.set_title(f"#{rank} ({score:.3f})")
+    # Image files, image embeddings, and captions of a split.
+    return *embed_split(image_encoder, split), image_captions(split)
 
 
 def main():
+    # A window with a caption box: type a caption, press Enter, and the closest images are shown.
     print("Loading model...", flush=True)
     image_encoder = load_image_encoder()
     text_encoder = CaptionTextEncoder(device)
-    # Fetched the first time each split is selected, so startup only pays for the first one.
     embedded_splits = {SEARCH_SPLITS[0]: load_split(image_encoder, SEARCH_SPLITS[0])}
 
-    figure, axes = plt.subplots(GRID_ROWS, GRID_COLUMNS, figsize=(15, 8))
-    figure.canvas.manager.set_window_title("Caption search")
-    figure.subplots_adjust(left=0.02, right=0.98, top=0.88, bottom=0.15, wspace=0.05, hspace=0.15)
-    figure.suptitle("Type a caption below and press Enter")
-    for axis in axes.flat:
-        axis.axis("off")
-    split_buttons = RadioButtons(figure.add_axes([0.01, 0.01, 0.07, 0.11]), SEARCH_SPLITS)
-    text_box = TextBox(figure.add_axes([0.14, 0.04, 0.84, 0.05]), "Caption ")
+    figure, axes = make_window("Caption search", "Type a caption below and press Enter")
+    split_buttons = RadioButtons(figure.add_axes([0.01, 0.02, 0.07, 0.11]), SEARCH_SPLITS)
+    text_box = TextBox(figure.add_axes([0.14, 0.05, 0.84, 0.06]), "Caption ", textalignment="left")
+    text_box.text_disp.set_fontsize(13)
 
     def search(typed_caption):
+        # Ranks the chosen split's images for the typed caption.
         caption = typed_caption.strip()
         if not caption:
             return
-        image_files, image_embeddings, image_hubness = embedded_splits[split_buttons.value_selected]
-        top_images, top_scores = find_matches(caption, text_encoder, image_embeddings, image_hubness)
-        show_matches(axes, [image_files[image] for image in top_images], top_scores)
-        figure.suptitle(f"{split_buttons.value_selected}: {caption}")
-        figure.canvas.draw_idle()
+        split = split_buttons.value_selected
+        image_files, image_embeddings, captions = embedded_splits[split]
+        top_images, top_scores = find_matches(caption, text_encoder, image_embeddings)
+        show_results(axes, [image_files[image] for image in top_images], top_scores, captions)
+        set_status(figure, f"{split}: {caption}")
 
     def change_split(split):
+        # Loads a split the first time it is chosen, then repeats the search there.
         if split not in embedded_splits:
-            figure.suptitle(f"Loading {split} images...")
-            figure.canvas.draw()
-            figure.canvas.flush_events()
+            set_status(figure, f"Loading {split} images...")
             embedded_splits[split] = load_split(image_encoder, split)
-            figure.suptitle(f"{split} ready, type a caption below and press Enter")
-            figure.canvas.draw_idle()
+            set_status(figure, f"{split} ready, type a caption below and press Enter")
         search(text_box.text)
         text_box.begin_typing()
 

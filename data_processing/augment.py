@@ -14,10 +14,10 @@ JITTER = 0.2
 GRAY_WEIGHTS = (0.299, 0.587, 0.114)
 
 
-def augment(images):
-    # Takes uint8 images on any device and returns float images (0 - 255) of IMAGE_SIZE on that device.
+def augment(images, size=IMAGE_SIZE):
+    # Takes uint8 images on any device and returns float images (0 - 255) of size x size on that device.
     # Every operation draws its random values separately for each image.
-    images = random_resized_crop_and_flip(images, MIN_CROP_AREA, IMAGE_SIZE)
+    images = random_resized_crop_and_flip(images, MIN_CROP_AREA, size)
     images = colour_jitter(images)
     images = random_grayscale(images, GRAYSCALE_PROBABILITY)
     images = random_erase(images, ERASE_PROBABILITY, ERASE_AREA)

@@ -1,17 +1,19 @@
 """Training curves of one or more runs, from their training_metrics.csv, and the class confusion matrix plot."""
 
 import csv
+import json
 import sys
 from pathlib import Path
 
-# Allow direct execution from the repository root: python3 tools/plot_training.py.
+# Allow direct execution from the repository root: python3 tools/image/plot_training.py.
 if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 # Figure is used without pyplot, so plotting needs no window and is safe inside the training script.
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 from common import RESULTS_DIR
+from tools.image.compare_runs import short_architecture, short_training
 
 # Run folders to plot, e.g. ("results/image_to_caption",); empty plots every folder under results/ with a training_metrics.csv.
 RUNS = ()
@@ -36,6 +38,15 @@ def read_metrics(folder):
     with open(Path(folder) / "training_metrics.csv", newline="") as file:
         rows = list(csv.DictReader(file))
     return {key: [float(row[key]) for row in rows] for key in rows[0]} if rows else {}
+
+
+def run_label(folder):
+    # The folder name, with its architecture and training settings when the run has a run_config.json.
+    config_file = Path(folder) / "run_config.json"
+    if not config_file.exists():
+        return Path(folder).name
+    config = json.loads(config_file.read_text())
+    return f"{Path(folder).name}: {short_architecture(config)}; {short_training(config)}"
 
 
 def plot_runs(folders, output_file):
@@ -66,11 +77,12 @@ def plot_runs(folders, output_file):
         if len(axis.get_legend_handles_labels()[0]) > 1 or len(folders) > 1:
             axis.legend(fontsize=7, frameon=False)
     if len(folders) > 1:
-        runs = [Line2D([], [], color=f"C{index}", linewidth=2, label=Path(folder).name) for index, folder in enumerate(folders)]
-        figure.legend(handles=runs, loc="upper center", ncol=len(runs), fontsize=10, frameon=False)
-        figure.tight_layout(rect=(0, 0, 1, 0.96))
+        runs = [Line2D([], [], color=f"C{index}", linewidth=2, label=run_label(folder)) for index, folder in enumerate(folders)]
+        rows = (len(runs) + 1) // 2
+        figure.legend(handles=runs, loc="upper center", ncol=2, fontsize=9, frameon=False)
+        figure.tight_layout(rect=(0, 0, 1, 1 - 0.018 * rows - 0.01))
     else:
-        figure.suptitle(str(folders[0]), fontsize=11, color="grey")
+        figure.suptitle(run_label(folders[0]), fontsize=11, color="grey")
         figure.tight_layout()
     figure.savefig(output_file, dpi=110)
 
