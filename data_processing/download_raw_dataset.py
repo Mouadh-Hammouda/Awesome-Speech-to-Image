@@ -5,15 +5,21 @@ import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 # Allow direct execution from the repository root: python3 data_processing/download_raw_dataset.py.
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from common import RAW_DIR, print_progress
+from common import OBJECT_ANNOTATIONS, RAW_DIR, print_progress
 
 SPOKENCOCO_URL = "https://data.csail.mit.edu/placesaudio/SpokenCOCO.tar.gz"
 COCO_IMAGES_URL = "http://images.cocodataset.org"
+COCO_ANNOTATIONS_URL = (
+    "https://storage.googleapis.com/images.cocodataset.org/"
+    "annotations/annotations_trainval2017.zip"
+)
 
 MAX_PAIRS = {"train": 110000, "val": 10000}
 IMAGE_DOWNLOAD_THREADS = 16
@@ -98,6 +104,21 @@ def download_missing_images(split):
             download_image(f"{COCO_IMAGES_URL}/{coco_image_paths[image_id]}", image_file)
 
 
+def download_object_annotations():
+    if OBJECT_ANNOTATIONS is None or OBJECT_ANNOTATIONS.is_file():
+        return
+
+    OBJECT_ANNOTATIONS.parent.mkdir(parents=True, exist_ok=True)
+    print("Downloading COCO object annotations...", flush=True)
+
+    with TemporaryDirectory(dir=OBJECT_ANNOTATIONS.parent) as temp_dir:
+        zip_path = Path(temp_dir) / "annotations_trainval2017.zip"
+        urllib.request.urlretrieve(COCO_ANNOTATIONS_URL, zip_path)
+        with ZipFile(zip_path) as archive:
+            json_path = Path(archive.extract("annotations/instances_train2017.json", temp_dir))
+        json_path.replace(OBJECT_ANNOTATIONS)
+
+
 def main():
     for split in MAX_PAIRS:
         (RAW_DIR / split).mkdir(parents=True, exist_ok=True)
@@ -110,6 +131,8 @@ def main():
 
     for split in MAX_PAIRS:
         download_missing_images(split)
+
+    download_object_annotations()
 
 
 if __name__ == "__main__":

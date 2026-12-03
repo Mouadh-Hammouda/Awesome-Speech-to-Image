@@ -8,14 +8,15 @@ if __package__ in (None, ""):
 
 import torch
 import torch.nn.functional as F
-from data_processing.caption_data import CaptionSplit, augment, centre_crop
-from common import TEMPERATURE, TRAIN_CLASSES, get_device, model_file
+from data_processing.caption_data import CaptionSplit, augment, centre_crop, load_object_targets
+from common import EMBEDDING_SIZE, OBJECT_ANNOTATIONS, TEMPERATURE, TRAIN_CLASSES, get_device, model_file
 from models.caption_text_encoder import PCA_FILE
 from models.image_cnn import ImageEncoderCNN
 
 EPOCHS = 60
 BATCH_SIZE = 256
 LEARNING_RATE = 1e-3
+OBJECT_LOSS_WEIGHT = 0.25
 RECALL_KS = (1, 5, 10)
 torch.manual_seed(53)
 random.seed(53)
@@ -34,7 +35,7 @@ def caption_to_image_bce_loss(image_embeddings, caption_embeddings, targets):
     return F.binary_cross_entropy_with_logits(scores, pair_targets)
 
 
-def train_epoch(image_encoder, optimizer, data):
+def train_epoch(image_encoder, optimizer, data, object_head=None, object_targets=None):
     image_encoder.train()
     total_loss = 0.0
     total_captions = 0
@@ -46,10 +47,16 @@ def train_epoch(image_encoder, optimizer, data):
             caption_indices.extend(image_caption_indices)
             target_image_positions.extend([image_position] * len(image_caption_indices))
 
-        image_embeddings = image_encoder(augment(data.images[image_indices]).to(device))
+        images = augment(data.images[image_indices]).to(device)
+        image_embeddings = image_encoder(images)
         caption_embeddings = data.captions[caption_indices].to(device)
         targets = torch.tensor(target_image_positions, dtype=torch.long, device=device)
         loss = caption_to_image_loss(image_embeddings, caption_embeddings, targets)
+        if object_head is not None:
+            object_logits = object_head(image_embeddings)
+            checklist = object_targets[image_indices].to(device)
+            object_loss = F.binary_cross_entropy_with_logits(object_logits, checklist)
+            loss = loss + OBJECT_LOSS_WEIGHT * object_loss
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
@@ -76,6 +83,8 @@ def evaluate(image_encoder, data):
 
 
 def main():
+    if OBJECT_ANNOTATIONS is not None and not OBJECT_ANNOTATIONS.is_file():
+        raise FileNotFoundError(f"COCO instance annotations not found: {OBJECT_ANNOTATIONS}")
     output_file = model_file(TRAIN_CLASSES)
     output_file.parent.mkdir(parents=True, exist_ok=True)
     checkpoint_file = output_file.with_name("checkpoint.pt")
@@ -88,7 +97,15 @@ def main():
     train_data = CaptionSplit("train", class_names=TRAIN_CLASSES)
     val_data = CaptionSplit("val", class_names=TRAIN_CLASSES)
     image_encoder = ImageEncoderCNN().to(device)
-    optimizer = torch.optim.Adam(image_encoder.parameters(), lr=LEARNING_RATE)
+    parameters = list(image_encoder.parameters())
+    object_head = None
+    object_targets = None
+    if OBJECT_ANNOTATIONS is not None:
+        object_targets, category_ids = load_object_targets(OBJECT_ANNOTATIONS, train_data.image_ids)
+        object_head = torch.nn.Linear(EMBEDDING_SIZE, len(category_ids)).to(device)
+        parameters.extend(object_head.parameters())
+        print(f"object checklist: {len(category_ids)} categories | loss weight: {OBJECT_LOSS_WEIGHT}", flush=True)
+    optimizer = torch.optim.Adam(parameters, lr=LEARNING_RATE)
     # Decays the learning rate from LEARNING_RATE towards zero along a cosine curve, stepped once per epoch.
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS)
     print(f"classes: {', '.join(TRAIN_CLASSES) if TRAIN_CLASSES else 'all'} | train images: {len(train_data.images):,} | val images: {len(val_data.images):,}", flush=True)
@@ -96,6 +113,10 @@ def main():
     start_epoch = 1
     if checkpoint is not None:
         image_encoder.load_state_dict(checkpoint["image_encoder"])
+        if object_head is not None:
+            if checkpoint.get("object_category_ids") != category_ids:
+                raise ValueError("The COCO categories differ from the checkpoint. Use a fresh results directory.")
+            object_head.load_state_dict(checkpoint["object_head"])
         optimizer.load_state_dict(checkpoint["optimizer"])
         scheduler.load_state_dict(checkpoint["scheduler"])
         best_recall = checkpoint["best_recall"]
@@ -104,7 +125,7 @@ def main():
 
     for epoch in range(start_epoch, EPOCHS + 1):
         learning_rate = scheduler.get_last_lr()[0]
-        train_loss = train_epoch(image_encoder, optimizer, train_data)
+        train_loss = train_epoch(image_encoder, optimizer, train_data, object_head, object_targets)
         scheduler.step()
         recalls = evaluate(image_encoder, val_data)
         print(f"epoch {epoch} | lr {learning_rate:.2e} | loss {train_loss:.3f} | text->image R@1/5/10 " + "/".join(f"{value:.1f}" for value in recalls), flush=True)
@@ -113,8 +134,11 @@ def main():
             best_recall = recalls[-1]
             torch.save(model, output_file)
             print(f"saved best model to {output_file} (R@10 {best_recall:.1f})", flush=True)
-        torch.save({**model, "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(),
-                    "epoch": epoch, "best_recall": best_recall}, checkpoint_file)
+        latest = {**model, "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(),
+                  "epoch": epoch, "best_recall": best_recall}
+        if object_head is not None:
+            latest.update(object_head=object_head.state_dict(), object_category_ids=category_ids)
+        torch.save(latest, checkpoint_file)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 import csv
+import json
 import numpy as np
 import random
 import torch
@@ -29,6 +30,27 @@ def load_caption_embeddings(split, rows):
     indices = [int(row["row"]) for row in rows]
     return torch.from_numpy(vectors[indices])
 
+
+def load_object_targets(annotation_file, image_ids):
+    with annotation_file.open() as file:
+        info = json.load(file)
+
+    category_ids = sorted(category["id"] for category in info["categories"])
+    category_index = {category_id: index for index, category_id in enumerate(category_ids)}
+    image_index = {int(image_id): index for index, image_id in enumerate(image_ids)}
+    missing = image_index.keys() - {image["id"] for image in info["images"]}
+    if missing:
+        example = min(missing)
+        raise ValueError(f"COCO annotations are missing {len(missing):,} training images, including {example:012d}.")
+
+    targets = torch.zeros(len(image_ids), len(category_ids))
+    for annotation in info["annotations"]:
+        row = image_index.get(annotation["image_id"])
+        if row is not None:
+            targets[row, category_index[annotation["category_id"]]] = 1
+    return targets, category_ids
+
+
 def load_images(split, image_ids):
     images = []
     for image_id in image_ids:
@@ -56,13 +78,13 @@ class CaptionSplit:
             rows = keep_images_of_classes(rows, class_names)
         self.captions = load_caption_embeddings(split, rows)
         row_image_ids = [row["image_id"] for row in rows]
-        image_ids = sorted(set(row_image_ids))
-        image_index = {image_id: index for index, image_id in enumerate(image_ids)}
+        self.image_ids = sorted(set(row_image_ids))
+        image_index = {image_id: index for index, image_id in enumerate(self.image_ids)}
         self.caption_images = torch.tensor([image_index[image_id] for image_id in row_image_ids])
-        self.image_captions = [[] for _ in image_ids]
+        self.image_captions = [[] for _ in self.image_ids]
         for row, image in enumerate(self.caption_images.tolist()):
             self.image_captions[image].append(row)
-        self.images = load_images(split, image_ids)
+        self.images = load_images(split, self.image_ids)
 
 
 def crop(images, top, left):
