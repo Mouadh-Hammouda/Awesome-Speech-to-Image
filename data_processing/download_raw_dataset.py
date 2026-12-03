@@ -16,10 +16,7 @@ from common import OBJECT_ANNOTATIONS, RAW_DIR, print_progress
 
 SPOKENCOCO_URL = "https://data.csail.mit.edu/placesaudio/SpokenCOCO.tar.gz"
 COCO_IMAGES_URL = "http://images.cocodataset.org"
-COCO_ANNOTATIONS_URL = (
-    "https://storage.googleapis.com/images.cocodataset.org/"
-    "annotations/annotations_trainval2017.zip"
-)
+COCO_ANNOTATIONS_URL = f"{COCO_IMAGES_URL}/annotations/annotations_trainval2017.zip"
 
 MAX_PAIRS = {"train": 110000, "val": 10000}
 IMAGE_DOWNLOAD_THREADS = 16
