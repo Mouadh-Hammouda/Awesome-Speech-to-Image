@@ -76,20 +76,52 @@ def train_epoch(image_encoder, optimizer, data, object_head=None, object_targets
     return total_loss / total_captions
 
 
+def mean_mismatched_manhattan(caption_embeddings, image_embeddings, targets):
+    # Use the CPU for L1 cdist on MPS. Batch the pairs to keep memory bounded.
+    if image_embeddings.device.type == "mps":
+        caption_embeddings = caption_embeddings.cpu()
+        image_embeddings = image_embeddings.cpu()
+        targets = targets.cpu()
+    total = image_embeddings.new_zeros(())
+    for captions, source_images in zip(caption_embeddings.split(BATCH_SIZE), targets.split(BATCH_SIZE)):
+        distances = torch.cdist(captions, image_embeddings, p=1)
+        distances.scatter_(1, source_images[:, None], 0.0)
+        total += distances.sum()
+    return total.item() / (len(targets) * (len(image_embeddings) - 1))
+
+
 @torch.no_grad()
 def evaluate(image_encoder, data):
     image_encoder.eval()
     image_embeddings = torch.cat([image_encoder(centre_crop(images).to(device)) for images in data.images.split(BATCH_SIZE)])
     caption_embeddings = data.captions.to(device)
     targets = data.caption_images.to(device)
-    similarity = F.cosine_similarity(caption_embeddings, image_embeddings[targets], dim=1)
-    distance = (1.0 - similarity.clamp(-1.0, 1.0)).mean().item()
+    matched_images = image_embeddings[targets]
+    similarity = F.cosine_similarity(caption_embeddings, matched_images, dim=1).clamp(-1.0, 1.0)
+    matched_similarity = similarity.mean().item()
+    matched_distance = (1.0 - similarity).mean().item()
+    matched_manhattan = (caption_embeddings - matched_images).abs().sum(dim=1).mean().item()
 
     scores = caption_embeddings @ image_embeddings.T
     top_images = scores.topk(min(max(RECALL_KS), len(image_embeddings)), dim=1).indices
     hits = top_images == targets[:, None]
     recalls = [100.0 * hits[:, :k].any(dim=1).float().mean().item() for k in RECALL_KS]
-    return distance, recalls
+
+    wrong_similarity = wrong_distance = wrong_manhattan = None
+    wrong_pairs = scores.numel() - len(targets)
+    if wrong_pairs:
+        matched_scores = scores.gather(1, targets[:, None])
+        mean_wrong_score = (scores.sum() - matched_scores.sum()) / wrong_pairs
+        wrong_similarity = mean_wrong_score.clamp(-1.0, 1.0).item()
+        wrong_distance = 1.0 - wrong_similarity
+        wrong_manhattan = mean_mismatched_manhattan(caption_embeddings, image_embeddings, targets)
+
+    metrics = {
+        "cosine_similarity": (matched_similarity, wrong_similarity),
+        "cosine_distance": (matched_distance, wrong_distance),
+        "manhattan_distance": (matched_manhattan, wrong_manhattan),
+    }
+    return metrics, recalls
 
 
 def load_checkpoint(checkpoint_file, pca):
@@ -129,7 +161,8 @@ def resume_training(checkpoint, output_file, components, category_ids, val_data)
         if best_model is not None:
             image_encoder = components["image_encoder"]
             image_encoder.load_state_dict(best_model["image_encoder"])
-            best_distance, _ = evaluate(image_encoder, val_data)
+            metrics, _ = evaluate(image_encoder, val_data)
+            best_distance, _ = metrics["cosine_distance"]
 
     for name, component in components.items():
         component.load_state_dict(checkpoint[name])
@@ -162,13 +195,17 @@ def main():
         learning_rate = scheduler.get_last_lr()[0]
         train_loss = train_epoch(image_encoder, optimizer, train_data, object_head, object_targets)
         scheduler.step()
-        distance, recalls = evaluate(image_encoder, val_data)
+        metrics, recalls = evaluate(image_encoder, val_data)
+        distance, _ = metrics["cosine_distance"]
         recall_text = "/".join(f"{value:.1f}" for value in recalls)
         print(
             f"epoch {epoch} | lr {learning_rate:.2e} | loss {train_loss:.3f} | "
-            f"val cosine distance {distance:.4f} | text->image R@1/5/10 (%) {recall_text}",
+            f"val text->image R@1/5/10 (%) {recall_text}",
             flush=True,
         )
+        for name, (matched, mismatched) in metrics.items():
+            mismatch_text = "n/a" if mismatched is None else f"{mismatched:.4f}"
+            print(f"  {name.replace('_', ' ')} | matched {matched:.4f} | mismatched {mismatch_text}", flush=True)
         latest = {name: component.state_dict() for name, component in components.items()}
         if distance < best_distance:
             best_distance = distance
