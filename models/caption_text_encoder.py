@@ -6,9 +6,7 @@ from transformers import AutoModel, AutoTokenizer
 from common import EMBEDDING_SIZE, FEATURES_DIR, TEXT_MODEL
 
 MAX_TOKENS = 128
-# The mean of the train caption vectors, subtracted from every caption vector (see extract_caption_features.py).
 MEAN_FILE = FEATURES_DIR / "caption_mean.npy"
-# The fixed 1024 x EMBEDDING_SIZE matrix applied after centring (see reduce_caption_features.py).
 PCA_FILE = FEATURES_DIR / f"caption_pca_{EMBEDDING_SIZE}.npy"
 
 
@@ -23,7 +21,7 @@ def project(embeddings, directions):
 
 
 class CaptionTextEncoder:
-    # The pretrained BGE-M3, never trained here: it turns a caption into a vector, and that vector is what the image CNN learns to match.
+    # Frozen BGE-M3 caption encoder.
     def __init__(self, device):
         self.device = device
         dtype = torch.float16 if device.type == "cuda" else torch.float32

@@ -13,10 +13,9 @@ from models.caption_text_encoder import PCA_FILE, project
 
 
 def principal_directions(vectors, size):
-    # The vectors are already centred, so these are the top eigenvectors of their second moment, strongest first.
+    # Top eigenvectors of the centred vectors' second moment, signs fixed so every machine gets the same space.
     vectors = vectors.double()
     directions = torch.linalg.eigh(vectors.T @ vectors).eigenvectors[:, -size:].flip(1)
-    # An eigenvector's sign is arbitrary: make its largest entry positive, so every machine gets the same space.
     largest = directions.gather(0, directions.abs().argmax(dim=0, keepdim=True))
     return (directions * largest.sign()).float()
 

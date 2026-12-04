@@ -20,9 +20,7 @@ from retrieval.caption_retrieval import device, embed_split, load_image_encoder
 from common import CLASSES, DATA_DIR, caption_file
 
 SPLIT = "val"
-# The softmax temperature for turning image-to-class similarities into probabilities (these plots are only a diagnostic).
 TEMPERATURE = 0.05
-# Images without one clear class (see caption_data.main_class) are OTHER.
 CLASS_NAMES = [*CLASSES, "OTHER"]
 HOVER_PIXELS = 6
 
@@ -35,7 +33,7 @@ def read_captions(split):
 def true_classes(image_files):
     captions = {}
     for image_id, caption in read_captions(SPLIT):
-        captions.setdefault(image_id, []).append(set(caption.split()))
+        captions.setdefault(image_id, []).append(caption)
     classes = [main_class(captions[image_file.stem]) for image_file in image_files]
     return torch.tensor([len(CLASSES) if index is None else index for index in classes])
 
@@ -43,7 +41,7 @@ def true_classes(image_files):
 def class_embeddings(text_encoder):
     named = text_encoder.embed(list(CLASSES))
     # OTHER has no caption of its own, so it is the mean vector of the train captions that mention no class.
-    other_rows = [row for row, (_, caption) in enumerate(read_captions("train")) if not any(class_votes([set(caption.split())]))]
+    other_rows = [row for row, (_, caption) in enumerate(read_captions("train")) if not any(class_votes([caption]))]
     other = torch.from_numpy(np.load(caption_file("train"), mmap_mode="r")[other_rows])
     return torch.cat([named, F.normalize(other.mean(dim=0), dim=0).unsqueeze(0)])
 
@@ -61,13 +59,12 @@ def main():
 
 
 def plot_class_circle(image_files, probabilities, labels):
-    # Each image sits at the softmax-weighted average of the class anchors on a circle.
+    # Each image sits at the softmax-weighted average of the class anchors on a circle, with OTHER drawn underneath.
     angles = [math.pi / 2 - 2 * math.pi * index / len(CLASS_NAMES) for index in range(len(CLASS_NAMES))]
     anchors = torch.tensor([[math.cos(angle), math.sin(angle)] for angle in angles])
     positions = probabilities @ anchors
 
     figure, axis = plt.subplots(figsize=(8, 8))
-    # Reversed so OTHER is drawn first, underneath the classes.
     for index, name in reversed(list(enumerate(CLASS_NAMES))):
         colour = "lightgrey" if name == "OTHER" else f"C{index}"
         axis.scatter(positions[labels == index, 0], positions[labels == index, 1], s=10, color=colour, label=name)

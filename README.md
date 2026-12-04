@@ -47,16 +47,16 @@ python3 data_processing/reduce_caption_features.py    # PCA to 256 numbers -> da
 ## The model
 
 - **Caption space:** frozen [BGE-M3](https://huggingface.co/BAAI/bge-m3) caption vectors (1024-d), reduced to 256-d by PCA. Never trained here.
-- **Image CNN** (`models/image_cnn.py`): 4 blocks of 2 × (conv 3×3, batch norm, ReLU) and max pooling, channels 32/64/256/512, average pooling, then an MLP head (512 → 1024, batch norm, ReLU, dropout 0.5 → 256). 5,136,544 parameters, 128 × 128 input, trained from scratch.
+- **Image CNN** (`models/plain_cnn.py`): 4 blocks of 2 × (conv 3×3, batch norm, ReLU) and max pooling, channels 32/64/256/512, average pooling, then an MLP head (512 → 1024, batch norm, ReLU, dropout 0.5 → 256). 5,136,544 parameters, 128 × 128 input, trained from scratch.
 - **Loss:** each caption must pick its own image out of the batch (cross-entropy over cosine similarities with a learned temperature). Batches of 256 images with all their captions.
-- **Training:** strong augmentation, weight decay 1.0, an EMA of the weights is evaluated and saved. Settings are constants at the top of `common.py`, `models/image_cnn.py`, `training/train_image_to_caption.py` and `data_processing/augment.py`.
+- **Training:** strong augmentation, weight decay 1.0, an EMA of the weights is evaluated and saved. Settings are constants at the top of `common.py`, `models/plain_cnn.py`, `training/train_plain_cnn.py` and `data_processing/augment.py`.
 - **Result:** val caption → image R@1 15.73, R@10 56.83 (`plain_cnn_wide_2conv_mlp`).
 
 ## Run
 
 ```shell
 source .venv/bin/activate
-python3 training/train_image_to_caption.py
+python3 training/train_plain_cnn.py
 python3 tools/image/compare_runs.py
 python3 retrieval/search_images_by_caption.py
 python3 tools/image/debugging.py
@@ -66,7 +66,7 @@ python3 tools/image/plot_training.py
 
 - The best epoch by val `t2i R@1` is saved as `results/image_to_caption/model.pt`, the model search and the tools read. Training resumes from `checkpoint.pt` next to it.
 - `--name NAME` trains into `results/image_to_caption_NAME/`. To use a run for search, copy its folder to `results/image_to_caption/`.
-- One-run options: `--weight-decay`, `--image-size`, `--symmetric` (also image → caption), `--convs-per-block` (default 2), `--head linear|mlp` (default mlp).
+- One-run option: `--epochs` (default 80). Input size and GPU memory saving are `IMAGE_SIZE` and `CHECKPOINT_BLOCKS` at the top of the script.
 - Every run folder has a `run_config.json` (architecture, settings, best val result), `training_metrics.csv`, `training_curves.png` and `val_confusion_matrix.png`. `compare_runs.py` lists all runs in one table.
 - Search ranks images by plain cosine similarity, exactly as in val evaluation.
 
@@ -82,7 +82,8 @@ python3 tools/image/plot_training.py
 ```text
 common.py                              Shared settings, paths, and helpers
 models/
-    image_cnn.py                       Image CNN definition
+    plain_cnn.py                       Plain image CNN
+    image_cnn.py                       Loads a saved image CNN
     caption_text_encoder.py            The frozen BGE-M3 caption encoder
 data_processing/
     download_raw_dataset.py            Dataset downloader
@@ -93,7 +94,7 @@ data_processing/
     caption_data.py                    Cached images and caption vectors of a split
     augment.py                         Image resizing, and augmentation for training
 training/
-    train_image_to_caption.py          Training, validation, and checkpoint resume
+    train_plain_cnn.py                 Trains the plain CNN
     metrics.py                         Retrieval metrics
     console.py                         What training shows in the terminal
 retrieval/
@@ -103,7 +104,7 @@ retrieval/
 tools/image/
     compare_runs.py                    Every run with its architecture, settings, and best val recall
     debugging.py                       Diagnostic plots and confusion matrix
-    semantic_map.py                    2-D maps of images and captions, coloured by class
+    semantic_map.py                    2-D map of text captions and image embeddings, coloured by class
     plot_training.py                   Training curves of one run, or several runs overlaid
 ```
 
