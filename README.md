@@ -51,7 +51,7 @@ python3 tools/semantic_map.py
 
 Each run of the caption encoder encodes train and validation captions from the CSVs with BGE-M3. It fits PCA on the training vectors, applies it to both splits, and writes `data/train_bge_m3_256.npy` and `data/val_bge_m3_256.npy` in CSV row order. It saves the transform in `data/bge_m3_pca_256.pt` for encoding search queries. Each CNN checkpoint includes its fitted PCA parameters.
 
-After each epoch, validation reports text-to-image Recall@1/5/10 and mean cosine similarity, cosine distance, and Manhattan distance. Each embedding metric compares matched pairs (each caption with its source image) and mismatched pairs (each caption with every other validation image). Higher cosine similarity and lower distances mean closer embeddings. Cosine distance is `1 - cosine_similarity`. Manhattan distance adds up the absolute differences between corresponding embedding coordinates. The trainer saves the model with the lowest matched cosine distance.
+After each epoch, validation reports text-to-image Recall@1/5/10 and mean cosine similarity, cosine distance, and Manhattan distance. Each embedding metric compares matched pairs (each caption with its source image) and mismatched pairs (each caption with every other validation image). Higher cosine similarity and lower distances mean closer embeddings. Cosine distance is `1 - cosine_similarity`. Manhattan distance adds up the absolute differences between corresponding embedding coordinates. Training uses caption-to-image cross-entropy and Adam with a fixed learning rate of 0.001. The trainer saves the model with the highest validation Recall@10.
 
 The semantic map projects the val images and their captions into one 2-D plot (t-SNE or PCA), coloured by class, and saves it next to the model as `val_semantic_map.png`. Hovering a point shows its image and caption. The model, classes shown, projection method, and class-vote threshold are constants at the top of `tools/semantic_map.py`.
 
@@ -59,7 +59,7 @@ To print the image CNN architecture, run `python3 models/image_cnn.py`.
 
 Caption classes are defined in `common.py`: `CAT`, `DOG`, `PIZZA`, `CAR`, `BUILDING`, `PLANE`, `COMPUTER` (PCs and laptops), and `PEOPLE`. Filtering matches whole caption words and keeps every caption of a matching image. Diagnostic labels use the first matching class in that order, with `OTHER` for unmatched images.
 
-Choose a training subset with `TRAIN_CLASSES` in `common.py`. Use `None` to train on all images. Search and diagnostic scripts use the same subset by default. The BGE-M3 CNN checkpoints live in `results/image_to_caption_bge_m3/`.
+Choose a training subset with `TRAIN_CLASSES` in `common.py`. Use `None` to train on all images. Search and diagnostic scripts use the same subset by default. The BGE-M3 CNN checkpoints live in `results/image_to_caption_bge_m3_fixed_lr/`.
 
 ## Code layout
 

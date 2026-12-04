@@ -6,11 +6,7 @@ import torch
 DATA_DIR = Path("data")
 RAW_DIR = Path("data/raw")
 SPLITS = ["train", "val"]
-# Set to None to train with caption matching only.
-OBJECT_ANNOTATIONS = DATA_DIR / "annotations" / "instances_train2017.json"
-RESULTS_DIR = Path("results/image_to_caption_bge_m3")
-if OBJECT_ANNOTATIONS is not None:
-    RESULTS_DIR = RESULTS_DIR.with_name(f"{RESULTS_DIR.name}_objects_balanced")
+RESULTS_DIR = Path("results/image_to_caption_bge_m3_fixed_lr")
 
 LOAD_SIZE = 140
 IMAGE_SIZE = 128

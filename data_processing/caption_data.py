@@ -1,5 +1,4 @@
 import csv
-import json
 import numpy as np
 import random
 import torch
@@ -29,26 +28,6 @@ def load_caption_embeddings(split, rows):
     # Filtering keeps the original CSV row numbers.
     indices = [int(row["row"]) for row in rows]
     return torch.from_numpy(vectors[indices])
-
-
-def load_object_targets(annotation_file, image_ids):
-    with annotation_file.open() as file:
-        info = json.load(file)
-
-    category_ids = sorted(category["id"] for category in info["categories"])
-    category_index = {category_id: index for index, category_id in enumerate(category_ids)}
-    image_index = {int(image_id): index for index, image_id in enumerate(image_ids)}
-    missing = image_index.keys() - {image["id"] for image in info["images"]}
-    if missing:
-        example = min(missing)
-        raise ValueError(f"COCO annotations are missing {len(missing):,} training images, including {example:012d}.")
-
-    targets = torch.zeros(len(image_ids), len(category_ids))
-    for annotation in info["annotations"]:
-        row = image_index.get(annotation["image_id"])
-        if row is not None:
-            targets[row, category_index[annotation["category_id"]]] = 1
-    return targets, category_ids
 
 
 def load_images(split, image_ids):
