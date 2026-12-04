@@ -16,7 +16,7 @@ from models.image_cnn import ImageEncoderCNN
 EPOCHS = 60
 BATCH_SIZE = 256
 LEARNING_RATE = 1e-3
-OBJECT_LOSS_WEIGHT = 0.25
+OBJECT_LOSS_WEIGHT = 0.05
 RECALL_KS = (1, 5, 10)
 torch.manual_seed(53)
 random.seed(53)
@@ -33,6 +33,16 @@ def caption_to_image_bce_loss(image_embeddings, caption_embeddings, targets):
     pair_targets = torch.zeros_like(scores)
     pair_targets.scatter_(1, targets[:, None], 1.0)
     return F.binary_cross_entropy_with_logits(scores, pair_targets)
+
+
+def balanced_object_loss(object_logits, checklist):
+    """Give present and absent objects equal weight in the batch."""
+    errors = F.binary_cross_entropy_with_logits(object_logits, checklist, reduction="none")
+    present = checklist.bool()
+    absent = ~present
+    present_error = errors[present].sum() / present.sum().clamp_min(1)
+    absent_error = errors[absent].sum() / absent.sum().clamp_min(1)
+    return 0.5 * (present_error + absent_error)
 
 
 def train_epoch(image_encoder, optimizer, data, object_head=None, object_targets=None):
@@ -55,7 +65,7 @@ def train_epoch(image_encoder, optimizer, data, object_head=None, object_targets
         if object_head is not None:
             object_logits = object_head(image_embeddings)
             checklist = object_targets[image_indices].to(device)
-            object_loss = F.binary_cross_entropy_with_logits(object_logits, checklist)
+            object_loss = balanced_object_loss(object_logits, checklist)
             loss = loss + OBJECT_LOSS_WEIGHT * object_loss
         optimizer.zero_grad()
         loss.backward()

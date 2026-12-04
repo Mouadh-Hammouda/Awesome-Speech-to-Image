@@ -12,7 +12,7 @@ SPLITS = ["train", "val"]
 OBJECT_ANNOTATIONS = DATA_DIR / "annotations" / "instances_train2017.json"
 RESULTS_DIR = Path("results/image_to_caption_bge_m3")
 if OBJECT_ANNOTATIONS is not None:
-    RESULTS_DIR = RESULTS_DIR.with_name(f"{RESULTS_DIR.name}_objects")
+    RESULTS_DIR = RESULTS_DIR.with_name(f"{RESULTS_DIR.name}_objects_balanced")
 
 LOAD_SIZE = 140
 IMAGE_SIZE = 128
