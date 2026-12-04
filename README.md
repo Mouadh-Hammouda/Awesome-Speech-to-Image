@@ -51,6 +51,8 @@ python3 tools/semantic_map.py
 
 Each run of the caption encoder encodes train and validation captions from the CSVs with BGE-M3. It fits PCA on the training vectors, applies it to both splits, and writes `data/train_bge_m3_256.npy` and `data/val_bge_m3_256.npy` in CSV row order. It saves the transform in `data/bge_m3_pca_256.pt` for encoding search queries. Each CNN checkpoint includes its fitted PCA parameters.
 
+After each epoch, validation reports mean cosine distance between each caption and its source image, alongside text-to-image Recall@1/5/10. Cosine distance is `1 - cosine_similarity`, with 0 for identical directions. Recall@K is the percentage of captions whose source image appears in the top K results. The trainer saves the model with the lowest validation distance.
+
 The semantic map projects the val images and their captions into one 2-D plot (t-SNE or PCA), coloured by class, and saves it next to the model as `val_semantic_map.png`. Hovering a point shows its image and caption. The model, classes shown, projection method, and class-vote threshold are constants at the top of `tools/semantic_map.py`.
 
 To print the image CNN architecture, run `python3 models/image_cnn.py`.

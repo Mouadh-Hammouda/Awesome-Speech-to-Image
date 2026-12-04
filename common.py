@@ -1,5 +1,3 @@
-"""Shared settings and helpers for data preparation, training, and retrieval."""
-
 import time
 from pathlib import Path
 

@@ -15,8 +15,8 @@ from models.image_cnn import ImageEncoderCNN
 
 EPOCHS = 60
 BATCH_SIZE = 256
-LEARNING_RATE = 1e-3
-OBJECT_LOSS_WEIGHT = 0.05
+LEARNING_RATE = 1e-4
+OBJECT_LOSS_WEIGHT = 0.4
 RECALL_KS = (1, 5, 10)
 torch.manual_seed(53)
 random.seed(53)
@@ -76,20 +76,66 @@ def train_epoch(image_encoder, optimizer, data, object_head=None, object_targets
     return total_loss / total_captions
 
 
-def recall(scores, is_match):
-    hits = is_match.gather(1, scores.topk(max(RECALL_KS), dim=1).indices)
-    return [100.0 * hits[:, :k].any(dim=1).float().mean().item() for k in RECALL_KS]
-
-
 @torch.no_grad()
 def evaluate(image_encoder, data):
     image_encoder.eval()
     image_embeddings = torch.cat([image_encoder(centre_crop(images).to(device)) for images in data.images.split(BATCH_SIZE)])
     caption_embeddings = data.captions.to(device)
-    is_match = data.caption_images.to(device)[:, None] == torch.arange(len(image_embeddings), device=device)
-    # A hit if the caption's own image is among its top-k closest images.
+    targets = data.caption_images.to(device)
+    similarity = F.cosine_similarity(caption_embeddings, image_embeddings[targets], dim=1)
+    distance = (1.0 - similarity.clamp(-1.0, 1.0)).mean().item()
+
     scores = caption_embeddings @ image_embeddings.T
-    return recall(scores, is_match)
+    top_images = scores.topk(min(max(RECALL_KS), len(image_embeddings)), dim=1).indices
+    hits = top_images == targets[:, None]
+    recalls = [100.0 * hits[:, :k].any(dim=1).float().mean().item() for k in RECALL_KS]
+    return distance, recalls
+
+
+def load_checkpoint(checkpoint_file, pca):
+    if not checkpoint_file.exists():
+        return None
+
+    checkpoint = torch.load(checkpoint_file, map_location="cpu")
+    if any(not torch.equal(value, checkpoint["caption_pca"][key]) for key, value in pca.items()):
+        raise ValueError("The saved caption vectors use a different PCA basis from the CNN checkpoint.")
+    return checkpoint
+
+
+def build_training_components(image_ids):
+    models = {"image_encoder": ImageEncoderCNN().to(device)}
+    object_targets = category_ids = None
+    if OBJECT_ANNOTATIONS is not None:
+        object_targets, category_ids = load_object_targets(OBJECT_ANNOTATIONS, image_ids)
+        models["object_head"] = torch.nn.Linear(EMBEDDING_SIZE, len(category_ids)).to(device)
+        print(f"object checklist: {len(category_ids)} categories | loss weight: {OBJECT_LOSS_WEIGHT}", flush=True)
+
+    parameters = [parameter for model in models.values() for parameter in model.parameters()]
+    optimizer = torch.optim.Adam(parameters, lr=LEARNING_RATE)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS)
+    return dict(models, optimizer=optimizer, scheduler=scheduler), object_targets, category_ids
+
+
+def resume_training(checkpoint, output_file, components, category_ids, val_data):
+    if checkpoint is None:
+        return 1, float("inf")
+    if category_ids is not None and checkpoint.get("object_category_ids") != category_ids:
+        raise ValueError("The COCO categories differ from the checkpoint. Use a fresh results directory.")
+
+    best_distance = checkpoint.get("best_cosine_distance", float("inf"))
+    if "best_cosine_distance" not in checkpoint:
+        # Older checkpoints tracked recall. Score their exported best model before restoring the latest state.
+        best_model = load_checkpoint(output_file, checkpoint["caption_pca"])
+        if best_model is not None:
+            image_encoder = components["image_encoder"]
+            image_encoder.load_state_dict(best_model["image_encoder"])
+            best_distance, _ = evaluate(image_encoder, val_data)
+
+    for name, component in components.items():
+        component.load_state_dict(checkpoint[name])
+    start_epoch = checkpoint["epoch"] + 1
+    print(f"resuming at epoch {start_epoch} | best cosine distance {best_distance:.4f}", flush=True)
+    return start_epoch, best_distance
 
 
 def main():
@@ -98,56 +144,40 @@ def main():
     output_file = model_file(TRAIN_CLASSES)
     output_file.parent.mkdir(parents=True, exist_ok=True)
     checkpoint_file = output_file.with_name("checkpoint.pt")
-    checkpoint = torch.load(checkpoint_file, map_location="cpu") if checkpoint_file.exists() else None
     pca = torch.load(PCA_FILE, map_location="cpu")
-    if checkpoint is not None and any(not torch.equal(value, checkpoint["caption_pca"][key]) for key, value in pca.items()):
-        raise ValueError("The saved caption vectors use a different PCA basis from the CNN checkpoint.")
+    checkpoint = load_checkpoint(checkpoint_file, pca)
 
     print("Loading images...", flush=True)
     train_data = CaptionSplit("train", class_names=TRAIN_CLASSES)
     val_data = CaptionSplit("val", class_names=TRAIN_CLASSES)
-    image_encoder = ImageEncoderCNN().to(device)
-    parameters = list(image_encoder.parameters())
-    object_head = None
-    object_targets = None
-    if OBJECT_ANNOTATIONS is not None:
-        object_targets, category_ids = load_object_targets(OBJECT_ANNOTATIONS, train_data.image_ids)
-        object_head = torch.nn.Linear(EMBEDDING_SIZE, len(category_ids)).to(device)
-        parameters.extend(object_head.parameters())
-        print(f"object checklist: {len(category_ids)} categories | loss weight: {OBJECT_LOSS_WEIGHT}", flush=True)
-    optimizer = torch.optim.Adam(parameters, lr=LEARNING_RATE)
-    # Decays the learning rate from LEARNING_RATE towards zero along a cosine curve, stepped once per epoch.
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS)
+    components, object_targets, category_ids = build_training_components(train_data.image_ids)
     print(f"classes: {', '.join(TRAIN_CLASSES) if TRAIN_CLASSES else 'all'} | train images: {len(train_data.images):,} | val images: {len(val_data.images):,}", flush=True)
-    best_recall = -1.0
-    start_epoch = 1
-    if checkpoint is not None:
-        image_encoder.load_state_dict(checkpoint["image_encoder"])
-        if object_head is not None:
-            if checkpoint.get("object_category_ids") != category_ids:
-                raise ValueError("The COCO categories differ from the checkpoint. Use a fresh results directory.")
-            object_head.load_state_dict(checkpoint["object_head"])
-        optimizer.load_state_dict(checkpoint["optimizer"])
-        scheduler.load_state_dict(checkpoint["scheduler"])
-        best_recall = checkpoint["best_recall"]
-        start_epoch = checkpoint["epoch"] + 1
-        print(f"resuming from {checkpoint_file} at epoch {start_epoch} (best R@10 {best_recall:.1f})", flush=True)
+    start_epoch, best_distance = resume_training(checkpoint, output_file, components, category_ids, val_data)
 
+    image_encoder = components["image_encoder"]
+    object_head = components.get("object_head")
+    optimizer = components["optimizer"]
+    scheduler = components["scheduler"]
     for epoch in range(start_epoch, EPOCHS + 1):
         learning_rate = scheduler.get_last_lr()[0]
         train_loss = train_epoch(image_encoder, optimizer, train_data, object_head, object_targets)
         scheduler.step()
-        recalls = evaluate(image_encoder, val_data)
-        print(f"epoch {epoch} | lr {learning_rate:.2e} | loss {train_loss:.3f} | text->image R@1/5/10 " + "/".join(f"{value:.1f}" for value in recalls), flush=True)
-        model = {"image_encoder": image_encoder.state_dict(), "caption_pca": pca}
-        if recalls[-1] > best_recall:
-            best_recall = recalls[-1]
+        distance, recalls = evaluate(image_encoder, val_data)
+        recall_text = "/".join(f"{value:.1f}" for value in recalls)
+        print(
+            f"epoch {epoch} | lr {learning_rate:.2e} | loss {train_loss:.3f} | "
+            f"val cosine distance {distance:.4f} | text->image R@1/5/10 (%) {recall_text}",
+            flush=True,
+        )
+        latest = {name: component.state_dict() for name, component in components.items()}
+        if distance < best_distance:
+            best_distance = distance
+            model = {"image_encoder": latest["image_encoder"], "caption_pca": pca}
             torch.save(model, output_file)
-            print(f"saved best model to {output_file} (R@10 {best_recall:.1f})", flush=True)
-        latest = {**model, "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(),
-                  "epoch": epoch, "best_recall": best_recall}
+            print(f"saved best model to {output_file} (cosine distance {best_distance:.4f})", flush=True)
+        latest.update(caption_pca=pca, epoch=epoch, best_cosine_distance=best_distance)
         if object_head is not None:
-            latest.update(object_head=object_head.state_dict(), object_category_ids=category_ids)
+            latest["object_category_ids"] = category_ids
         torch.save(latest, checkpoint_file)
 
 
