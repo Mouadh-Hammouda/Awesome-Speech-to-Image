@@ -36,76 +36,57 @@ Run all commands from the repository root. Skip a step when its output already e
 ```shell
 python3 data_processing/download_raw_dataset.py       # images and audio into data/raw/
 python3 data_processing/generate_metadata.py          # data/{train,val}_meta.csv
-python3 data_processing/cache_images.py               # resized images -> data/features/{split}_images_224.npy
-python3 data_processing/extract_caption_features.py   # BGE-M3 caption vectors -> data/features/{split}_text.npy
-python3 data_processing/reduce_caption_features.py    # PCA to 256 numbers -> data/features/{split}_text_256.npy
+python3 data_processing/cache_images.py               # resized images
+python3 data_processing/extract_caption_features.py   # BGE-M3 caption vectors
+python3 data_processing/reduce_caption_features.py    # caption vectors reduced to 256-d (PCA)
+python3 data_processing/cache_audio.py                # log-mel spectrograms of the spoken captions
 ```
-
-- 22,047 train and 2,011 val images, about 5 captions each (110,000 and 10,000).
-- Caption vectors are centred with the train mean and reduced with a PCA fitted on train (`caption_mean.npy`, `caption_pca_256.npy`). Rerun the reduction, then retrain, whenever the BGE-M3 vectors change.
-
-## The model
-
-- **Caption space:** frozen [BGE-M3](https://huggingface.co/BAAI/bge-m3) caption vectors (1024-d), reduced to 256-d by PCA. Never trained here.
-- **Image CNN** (`models/plain_cnn.py`): 4 blocks of 2 × (conv 3×3, batch norm, ReLU) and max pooling, channels 32/64/256/512, average pooling, then an MLP head (512 → 1024, batch norm, ReLU, dropout 0.5 → 256). 5,136,544 parameters, 128 × 128 input, trained from scratch.
-- **Loss:** each caption must pick its own image out of the batch (cross-entropy over cosine similarities with a learned temperature). Batches of 256 images with all their captions.
-- **Training:** strong augmentation, weight decay 1.0, an EMA of the weights is evaluated and saved. Settings are constants at the top of `common.py`, `models/plain_cnn.py`, `training/train_plain_cnn.py` and `data_processing/augment.py`.
-- **Result:** val caption → image R@1 15.73, R@10 56.83 (`plain_cnn_wide_2conv_mlp`).
 
 ## Run
 
 ```shell
 source .venv/bin/activate
 python3 training/train_plain_cnn.py
-python3 tools/image/compare_runs.py
+python3 training/train_speech_to_caption.py
 python3 retrieval/search_images_by_caption.py
 python3 tools/image/debugging.py
-python3 tools/image/semantic_map.py
-python3 tools/image/plot_training.py
+python3 tools/speech/evaluate.py
 ```
 
-- The best epoch by val `t2i R@1` is saved as `results/image_to_caption/model.pt`, the model search and the tools read. Training resumes from `checkpoint.pt` next to it.
-- `--name NAME` trains into `results/image_to_caption_NAME/`. To use a run for search, copy its folder to `results/image_to_caption/`.
-- One-run option: `--epochs` (default 80). Input size and GPU memory saving are `IMAGE_SIZE` and `CHECKPOINT_BLOCKS` at the top of the script.
-- Every run folder has a `run_config.json` (architecture, settings, best val result), `training_metrics.csv`, `training_curves.png` and `val_confusion_matrix.png`. `compare_runs.py` lists all runs in one table.
-- Search ranks images by plain cosine similarity, exactly as in val evaluation.
-
-## Metrics
-
-- `t2i` caption → image, `i2t` image → caption: Recall@1/5/10; `t2i` also MRR and median rank.
-- `class P@10` / `lift@10`: share of a class's captions' top-10 images with that class, and that share over chance. Classes (`common.py`) are for diagnostics only, never training.
-- `pos cos` / `neg cos`: mean cosine of matching and non-matching pairs. `image effective rank`: embedding dimensions in use (near 1 = collapse).
-- Train recall on 2,000 train images is logged next to val, to show overfitting.
+The image CNN and the audio CNN both map into the same 256-d caption space. The image CNN learns from images and their captions, the audio CNN from spoken captions and their text; it never sees an image. Both trained models are included, as `results/image_to_caption/model.pt` and `results/speech_to_caption/model.pt`, so training is only needed to replace them.
 
 ## Code layout
 
 ```text
 common.py                              Shared settings, paths, and helpers
 models/
-    plain_cnn.py                       Plain image CNN
-    image_cnn.py                       Loads a saved image CNN
-    caption_text_encoder.py            The frozen BGE-M3 caption encoder
+    plain_cnn.py                       Image CNN
+    audio_cnn.py                       Audio CNN
+    image_cnn.py                       Loads the saved image CNN
+    caption_text_encoder.py            Frozen BGE-M3 caption encoder
 data_processing/
     download_raw_dataset.py            Dataset downloader
     generate_metadata.py               Metadata preparation
-    cache_images.py                    Resizes the images once into one array per split
-    extract_caption_features.py        Encodes the captions once with BGE-M3
-    reduce_caption_features.py         Reduces the caption vectors to 256-d with PCA
-    caption_data.py                    Cached images and caption vectors of a split
-    augment.py                         Image resizing, and augmentation for training
+    cache_images.py                    Image cache
+    cache_audio.py                     Spectrogram cache
+    extract_caption_features.py        Caption vectors
+    reduce_caption_features.py         PCA to 256-d
+    caption_data.py                    Images and caption vectors of a split
+    audio_data.py                      Spoken captions and caption vectors of a split
+    augment.py                         Image resizing and augmentation
 training/
-    train_plain_cnn.py                 Trains the plain CNN
+    train_plain_cnn.py                 Trains the image CNN
+    train_speech_to_caption.py         Trains the audio CNN
     metrics.py                         Retrieval metrics
-    console.py                         What training shows in the terminal
+    console.py                         Terminal output of image training
 retrieval/
-    caption_retrieval.py               Model loading and image embedding cache
+    caption_retrieval.py               Image model loading and image embeddings
+    speech_retrieval.py                Audio model loading and speech embeddings
     search_images_by_caption.py        Caption search interface
     result_grid.py                     Result grid of the search window
-tools/image/
-    compare_runs.py                    Every run with its architecture, settings, and best val recall
-    debugging.py                       Diagnostic plots and confusion matrix
-    semantic_map.py                    2-D map of text captions and image embeddings, coloured by class
-    plot_training.py                   Training curves of one run, or several runs overlaid
+tools/
+    image/                             Run comparison, diagnostics, training curves
+    speech/                            Evaluation, nearest captions, training curves
 ```
 
-Dataset files stay in `data/`, model checkpoints in `results/`.
+Dataset files remain in `data/`, and model checkpoints remain in `results/`.
