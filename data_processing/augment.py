@@ -3,20 +3,16 @@ import torch
 import torch.nn.functional as F
 from common import IMAGE_SIZE
 
-# A random crop keeps at least this share of the image's area.
 MIN_CROP_AREA = 0.15
 GRAYSCALE_PROBABILITY = 0.1
-# A grey patch of this share of the image's area covers a random part of the image with this probability.
 ERASE_PROBABILITY = 0.5
 ERASE_AREA = (0.02, 0.25)
-# Brightness, contrast, and saturation are each scaled by a random factor within 1 +/- this.
 JITTER = 0.2
 GRAY_WEIGHTS = (0.299, 0.587, 0.114)
 
 
 def augment(images, size=IMAGE_SIZE):
-    # Takes uint8 images on any device and returns float images (0 - 255) of size x size on that device.
-    # Every operation draws its random values separately for each image.
+    # uint8 images in, float (0 - 255) size x size out on the same device, with random values drawn per image.
     images = random_resized_crop_and_flip(images, MIN_CROP_AREA, size)
     images = colour_jitter(images)
     images = random_grayscale(images, GRAYSCALE_PROBABILITY)

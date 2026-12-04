@@ -13,7 +13,7 @@ from common import RESULTS_DIR
 
 def read_configs():
     # Every run folder with a run_config.json, named by its folder (copies included), best val R@1 first; a run still training has no "best val" until its first epoch.
-    configs = [{**json.loads(file.read_text()), "run": file.parent.name} for file in RESULTS_DIR.parent.glob("*/run_config.json")]
+    configs = [{**json.loads(file.read_text()), "run": file.parent.name} for file in RESULTS_DIR.parent.glob("image_to_caption*/run_config.json")]
     return sorted(configs, key=lambda config: -config.get("best val", {}).get("t2i R@1", -1))
 
 
@@ -33,7 +33,7 @@ def short_training(config):
     # e.g. "wd 1.0, one-sided, crop 0.15"
     training = config["training"]
     loss = "symmetric" if "averaged" in training["loss"] else "one-sided"
-    soft = f", soft {training['soft target weight']}" if training["soft target weight"] else ""
+    soft = f", soft {training['soft target weight']}" if training.get("soft target weight") else ""
     crop = training["augmentation"].split("min area ")[1].split(")")[0]
     return f"wd {training['weight decay']}, {loss}, crop {crop}{soft}, {config['architecture']['output']}-d"
 

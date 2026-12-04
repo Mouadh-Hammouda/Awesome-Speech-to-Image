@@ -4,7 +4,6 @@ import time
 
 from tqdm import tqdm
 
-# The column names are printed again after this many rows, so they stay on screen.
 HEADER_EVERY = 10
 HEADER = (
     "                   loss          recall@1       val recall    median  class\n"
@@ -58,12 +57,3 @@ class TrainingDisplay:
             f"{val['t2i median rank']:>10.0f}{val['class P@10']:>7.1f}" + ("  *" if is_best else "")
         )
         self.rows += 1
-
-
-def print_block(title, rows):
-    # A title, then aligned name and value pairs.
-    print(title)
-    width = max(len(name) for name in rows)
-    for name, value in rows.items():
-        print(f"  {name:<{width}}  {value}")
-    print(flush=True)

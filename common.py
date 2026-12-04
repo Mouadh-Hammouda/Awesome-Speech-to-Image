@@ -1,5 +1,6 @@
 """Shared settings and helpers for data preparation, training, and retrieval."""
 
+import re
 import time
 from pathlib import Path
 
@@ -7,21 +8,26 @@ import torch
 
 DATA_DIR = Path("data")
 RAW_DIR = Path("data/raw")
-# Resized images and caption vectors, prepared once by the scripts in data_processing/.
+# Prepared data from data_processing/.
 FEATURES_DIR = DATA_DIR / "features"
 SPLITS = ["train", "val"]
-RESULTS_DIR = Path("results/image_to_caption")
+RESULTS_DIR = Path("results/image_to_caption_plain_cnn_wide_2conv_mlp")
 
-# Images are cached larger than the CNN's input, so that a random crop still has detail.
+# Larger than the CNN input, so random crops keep detail.
 CACHE_SIZE = 224
 IMAGE_SIZE = 128
-# The pretrained text model that defines the caption space.
 TEXT_MODEL = "BAAI/bge-m3"
-# The latent space shared by images and captions: the CNN outputs this size, and BGE-M3's 1024 numbers are reduced to it by PCA.
+# Size of the space shared by images, captions and speech.
 EMBEDDING_SIZE = 256
 
-# Class name -> caption words that put an image in that class (see data_processing/caption_data.py for how captions vote).
-# These are only for diagnostics; training never sees them.
+# Log-mel speech: 25 ms windows every 10 ms, clips cut at 10 s.
+SAMPLE_RATE = 16000
+N_MELS = 80
+N_FFT = 400
+HOP_LENGTH = 160
+MAX_FRAMES = 1000
+
+# Caption words per class, for diagnostics only.
 CLASSES = {
     "CAT": {"CAT", "CATS", "KITTEN", "KITTENS", "KITTY"},
     "DOG": {"DOG", "DOGS", "PUPPY", "PUPPIES"},
@@ -37,6 +43,13 @@ CLASSES = {
     },
 }
 
+# Removed from a caption before matching: food and rail cars, and "baby" before an animal.
+NOT_CLASS_PHRASES = re.compile(
+    r"\b(?:HOT|CHILI|CHEESE|CORN) DOGS?\b"
+    r"|\b(?:TRAIN|SUBWAY|RAIL|CABLE|TROLLEY) CARS?\b"
+    r"|\bBABY (?=(?:ANIMAL|BEAR|BIRD|CALF|CALVE|CAT|COW|DOG|DUCK|ELEPHANT|GIRAFFE|GOAT|HORSE|MONKEY|SHEEP|ZEBRA)S?\b)"
+)
+
 
 def model_file():
     return RESULTS_DIR / "model.pt"
@@ -45,6 +58,15 @@ def model_file():
 def caption_file(split):
     # The size is in the name, so these never mix with the full BGE-M3 vectors in {split}_text.npy.
     return FEATURES_DIR / f"{split}_text_{EMBEDDING_SIZE}.npy"
+
+
+def speech_model_file():
+    return RESULTS_DIR.parent / "speech_to_caption" / "model.pt"
+
+
+def audio_files(split):
+    # All frames of a split's clips end to end in one array, and where each clip starts in it.
+    return FEATURES_DIR / f"{split}_audio_mels.npy", FEATURES_DIR / f"{split}_audio_offsets.npy"
 
 
 def get_device():
