@@ -31,9 +31,13 @@ class ImageEncoderCNN(nn.Module):
             nn.BatchNorm2d(256),
             nn.ReLU(),
             nn.MaxPool2d(2),
+            nn.Conv2d(256, 512, 3, padding=1),
+            nn.BatchNorm2d(512),
+            nn.ReLU(),
+            nn.MaxPool2d(2),
             nn.AdaptiveAvgPool2d((2, 2)),
             nn.Flatten(),
-            nn.Linear(1024, EMBEDDING_SIZE),
+            nn.Linear(2048, EMBEDDING_SIZE),
         )
 
     def forward(self, images):
