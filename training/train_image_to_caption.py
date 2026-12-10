@@ -1,4 +1,5 @@
 import argparse
+import math
 import random
 import sys
 from pathlib import Path
@@ -18,6 +19,7 @@ from models.image_cnn import ImageEncoderCNN
 EPOCHS = 60
 BATCH_SIZE = 256
 LEARNING_RATE = 0.001
+MIN_LEARNING_RATE = 0.00001
 RECALL_KS = (1, 5, 10)
 torch.manual_seed(53)
 random.seed(53)
@@ -148,8 +150,6 @@ def resume_training(checkpoint, output_file, image_encoder, optimizer, val_data)
 
     image_encoder.load_state_dict(checkpoint["image_encoder"])
     optimizer.load_state_dict(checkpoint["optimizer"])
-    for group in optimizer.param_groups:
-        group["lr"] = LEARNING_RATE
     start_epoch = checkpoint["epoch"] + 1
     print(f"resuming at epoch {start_epoch} | best R@10 {best_recall:.2f}%", flush=True)
     return start_epoch, best_recall
@@ -176,12 +176,18 @@ def main(resume_dir=None):
     start_epoch, best_recall = resume_training(checkpoint, output_file, image_encoder, optimizer, val_data)
 
     for epoch in range(start_epoch, EPOCHS + 1):
+        progress = (epoch - 1) / max(EPOCHS - 1, 1)
+        cosine_weight = (1 + math.cos(math.pi * progress)) / 2
+        learning_rate = MIN_LEARNING_RATE + (LEARNING_RATE - MIN_LEARNING_RATE) * cosine_weight
+        for group in optimizer.param_groups:
+            group["lr"] = learning_rate
+
         train_loss = train_epoch(image_encoder, optimizer, train_data)
         metrics, recalls = evaluate(image_encoder, val_data)
         recall_at_10 = recalls[RECALL_KS.index(10)]
         recall_text = "/".join(f"{value:.1f}" for value in recalls)
         print(
-            f"epoch {epoch} | lr {LEARNING_RATE:.2e} | loss {train_loss:.3f} | "
+            f"epoch {epoch} | lr {learning_rate:.2e} | loss {train_loss:.3f} | "
             f"val text->image R@1/5/10 (%) {recall_text}",
             flush=True,
         )
