@@ -6,28 +6,23 @@ from functools import cached_property
 import numpy as np
 import torch
 
-from common import CACHE_SIZE, CLASSES, DATA_DIR, FEATURES_DIR, RAW_DIR, audio_files, caption_file
+from common import CLASSES
 from data_processing.caption_data import image_classes
+from data_processing.layout import AUDIO, IMAGES, METADATA, REDUCED_CAPTIONS, Layout, command, require
 from data_processing.modality import MODALITIES
-
-DATA_STEPS = "run the data steps in README.md first"
-
-
-def require(*files):
-    for file in files:
-        if not file.exists():
-            raise SystemExit(f"{file} is missing: {DATA_STEPS}.")
 
 
 class Split:
     # One split, restricted to images of class_names (see caption_data.image_classes); None keeps every image.
     # Images, caption vectors and clips are only read when first used, so a setup without one never pays for it.
-    def __init__(self, split, class_names=None):
-        self.split, self.class_names = split, class_names
-        require(FEATURES_DIR / f"{split}_image_ids.txt")
-        cached_ids = (FEATURES_DIR / f"{split}_image_ids.txt").read_text().split()
+    # The files are those of layout, the prepared data under data/ unless another Layout is given.
+    def __init__(self, split, class_names=None, layout=None):
+        self.split, self.class_names, self.layout = split, class_names, layout or Layout()
+        require(METADATA, self.layout.metadata(split))
+        require(IMAGES, self.layout.image_ids(split))
+        cached_ids = self.layout.image_ids(split).read_text().split()
         cached_index = {image_id: index for index, image_id in enumerate(cached_ids)}
-        with open(DATA_DIR / f"{split}_meta.csv", newline="") as file:
+        with open(self.layout.metadata(split), newline="") as file:
             rows = list(csv.DictReader(file))
         row_images = torch.tensor([cached_index[row["image_id"]] for row in rows])
         self.metadata_rows = len(rows)
@@ -47,7 +42,7 @@ class Split:
         for row, image in enumerate(self.caption_images.tolist()):
             self.image_rows[image].append(row)
         self.image_ids = [cached_ids[index] for index in self.cached_images.tolist()]
-        self.image_files = [RAW_DIR / split / f"{image_id}.jpg" for image_id in self.image_ids]
+        self.image_files = [self.layout.image(split, image_id) for image_id in self.image_ids]
         # What each row says, and each image's classes (one column per class) and one main class (len(CLASSES) = OTHER), for diagnostics.
         self.texts = [rows[row]["caption"].capitalize() for row in self.cached_rows.tolist()]
         self.image_classes, self.image_main_classes = classes[self.cached_images], main_classes[self.cached_images]
@@ -71,22 +66,23 @@ class Split:
     @cached_property
     def captions(self):
         # The PCA-reduced BGE-M3 vector of every row's caption.
-        require(caption_file(self.split))
-        return torch.from_numpy(np.load(caption_file(self.split))[self.cached_rows.numpy()]).float()
+        captions_file = self.layout.captions(self.split)
+        require(REDUCED_CAPTIONS, captions_file)
+        return torch.from_numpy(np.load(captions_file)[self.cached_rows.numpy()]).float()
 
     @cached_property
     def _images(self):
-        images_file = FEATURES_DIR / f"{self.split}_images_{CACHE_SIZE}.npy"
-        require(images_file)
+        images_file = self.layout.images(self.split)
+        require(IMAGES, images_file)
         return np.load(images_file, mmap_mode="r")
 
     @cached_property
     def _mels(self):
-        mels_file, offsets_file = audio_files(self.split)
-        require(mels_file, offsets_file)
+        mels_file, offsets_file = self.layout.audio(self.split)
+        require(AUDIO, mels_file, offsets_file)
         mels, offsets = np.load(mels_file, mmap_mode="r"), np.load(offsets_file)
         if len(offsets) - 1 != self.metadata_rows:
-            raise SystemExit(f"{mels_file} does not match {self.split}_meta.csv: run cache_audio.py again.")
+            raise SystemExit(f"{mels_file} does not match {self.layout.metadata(self.split)}: run {command(AUDIO)} again.")
         return mels, offsets
 
     def load_images(self, indices):

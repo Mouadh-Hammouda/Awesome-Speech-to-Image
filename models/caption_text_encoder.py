@@ -4,11 +4,12 @@ import torch.nn as nn
 import torch.nn.functional as F
 from transformers import AutoModel, AutoTokenizer
 
-from common import EMBEDDING_SIZE, FEATURES_DIR, TEXT_MODEL
+from common import EMBEDDING_SIZE, TEXT_MODEL
+from data_processing.layout import Layout
 
 MAX_TOKENS = 128
-MEAN_FILE = FEATURES_DIR / "caption_mean.npy"
-PCA_FILE = FEATURES_DIR / f"caption_pca_{EMBEDDING_SIZE}.npy"
+MEAN_FILE = Layout().caption_mean
+PCA_FILE = Layout().caption_pca
 
 
 def centre(embeddings, mean):

@@ -12,11 +12,15 @@ if __package__ in (None, ""):
 
 import numpy as np
 from PIL import Image
-from common import CACHE_SIZE, DATA_DIR, FEATURES_DIR, RAW_DIR, SPLITS, print_progress
+from common import CACHE_SIZE, SPLITS, print_progress
+from data_processing.layout import METADATA, Layout, require
+
+LAYOUT = Layout()
 
 
 def read_image_ids(split):
-    with open(DATA_DIR / f"{split}_meta.csv", newline="") as file:
+    require(METADATA, LAYOUT.metadata(split))
+    with open(LAYOUT.metadata(split), newline="") as file:
         return sorted({row["image_id"] for row in csv.DictReader(file)})
 
 
@@ -29,8 +33,8 @@ def load_image(path, size):
 
 def cache_split(split, pool):
     image_ids = read_image_ids(split)
-    paths = [RAW_DIR / split / f"{image_id}.jpg" for image_id in image_ids]
-    images_file = FEATURES_DIR / f"{split}_images_{CACHE_SIZE}.npy"
+    paths = [LAYOUT.image(split, image_id) for image_id in image_ids]
+    images_file = LAYOUT.images(split)
     images = np.lib.format.open_memmap(images_file, mode="w+", dtype=np.uint8, shape=(len(paths), 3, CACHE_SIZE, CACHE_SIZE))
     start_time = time.monotonic()
     for index, image in enumerate(pool.imap(partial(load_image, size=CACHE_SIZE), paths, chunksize=64), start=1):
@@ -39,12 +43,12 @@ def cache_split(split, pool):
             print_progress(f"{split} {CACHE_SIZE}px", index, len(paths), start_time)
     print()
     images.flush()
-    (FEATURES_DIR / f"{split}_image_ids.txt").write_text("\n".join(image_ids) + "\n")
+    LAYOUT.image_ids(split).write_text("\n".join(image_ids) + "\n")
     print(f"{split}: {images.shape} saved to {images_file}")
 
 
 def main():
-    FEATURES_DIR.mkdir(parents=True, exist_ok=True)
+    LAYOUT.features.mkdir(parents=True, exist_ok=True)
     with Pool() as pool:
         for split in SPLITS:
             cache_split(split, pool)

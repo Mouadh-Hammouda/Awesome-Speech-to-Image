@@ -7,12 +7,16 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from common import DATA_DIR, RAW_DIR, SPLITS
+from common import SPLITS
+from data_processing.layout import DOWNLOAD, Layout, require
+
+LAYOUT = Layout()
 
 
 def read_captions(split):
     # Same (image_id, caption_number) naming as data_processing/download_raw_dataset.py.
-    with open(RAW_DIR / f"SpokenCOCO_{split}.json") as file:
+    require(DOWNLOAD, LAYOUT.spoken_coco(split))
+    with open(LAYOUT.spoken_coco(split)) as file:
         image_entries = json.load(file)["data"]
     return {
         f"{Path(image_entry['image']).stem[-12:]}_{caption_number}": caption["text"]
@@ -24,8 +28,8 @@ def read_captions(split):
 def write_metadata(split):
     captions = read_captions(split)
     # Same sorted wav order as extract_sense_features.py, so row i matches row i of {split}_x.npy.
-    wav_files = sorted((RAW_DIR / split).glob("*.wav"))
-    with open(DATA_DIR / f"{split}_meta.csv", "w", newline="") as file:
+    wav_files = sorted(LAYOUT.raw_folder(split).glob("*.wav"))
+    with open(LAYOUT.metadata(split), "w", newline="") as file:
         writer = csv.writer(file)
         writer.writerow(["row", "audio_filename", "image_id", "caption"])
         for row, wav_file in enumerate(wav_files):
