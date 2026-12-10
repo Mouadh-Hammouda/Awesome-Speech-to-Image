@@ -4,14 +4,16 @@ import csv
 import dataclasses
 import json
 import os
+import time
 
 import pytest
 import torch
 import torch.nn as nn
 
 import models.encoders
+import training.run
 from training.model import Model, device
-from training.run import Run
+from training.run import FileCache, MemoryCache, Run
 from training.setup import Encoder, Pair, Setup
 
 
@@ -142,21 +144,88 @@ def test_log_appends_rows(tmp_path):
                                               {"epoch": "2", "seconds": "10.0", "lr": "0.001", "loss": "0.5", "val text->image R@1": "6.0"}]
 
 
-def test_embeddings_cache(tmp_path):
+class FakeSplit:
+    def __init__(self, split, class_names=None):
+        self.split, self.class_names = split, class_names
+
+
+def trained(tmp_path, classes=None, cache=None):
+    # A loaded model on tiny encoders whose embed_all counts its calls; the Split is made up.
     setup = make_setup(tmp_path / "run")
-    run = Run(setup, "tiny", ("CAT",))
-    model = Model(setup)
-    source = tmp_path / "source.pt"
-    source.write_bytes(b"")
-    model.sources["image"] = source
-    calls = []
-    def embed():
-        calls.append(1)
-        return torch.full((2, 3), float(len(calls)))
-    first = run.embeddings(model, "image", "val", embed)
-    assert (tmp_path / "val_image_embeddings_cat.pt").exists()
-    assert torch.equal(run.embeddings(model, "image", "val", embed).cpu(), first.cpu()) and len(calls) == 1
-    # A retrained source makes the cache out of date.
-    later = (tmp_path / "val_image_embeddings_cat.pt").stat().st_mtime + 10
-    os.utime(source, (later, later))
-    assert run.embeddings(model, "image", "val", embed)[0, 0] == 2.0
+    run = Run(setup, "tiny", classes)
+    run.save_best(Model(setup), 1, {})
+    model = run.load(cache or MemoryCache())
+    model.calls = []
+    def embed_all(modality, data):
+        model.calls.append((data.split, modality))
+        return torch.full((2, 3), float(len(model.calls)))
+    model.embed_all = embed_all
+    return run, model
+
+
+@pytest.fixture
+def fake_split(monkeypatch):
+    monkeypatch.setattr(training.run, "Split", FakeSplit)
+
+
+def test_embedded_split_has_the_model_classes(tmp_path, fake_split):
+    _, model = trained(tmp_path, ("CAT",))
+    data, embeddings = model.embedded("val", "image")
+    assert (data.split, data.class_names) == ("val", ("CAT",))
+    assert model.split("train").class_names == ("CAT",)
+    assert embeddings.shape == (2, 3)
+
+
+def test_embedded_cache_hit(tmp_path, fake_split):
+    _, model = trained(tmp_path)
+    _, first = model.embedded("val", "image")
+    _, again = model.embedded("val", "image")
+    assert torch.equal(again.cpu(), first.cpu()) and model.calls == [("val", "image")]
+    # Each split has its own entry.
+    model.embedded("train", "image")
+    assert model.calls == [("val", "image"), ("train", "image")]
+
+
+def test_embedded_cache_is_out_of_date_once_the_weights_change(tmp_path, fake_split):
+    run, model = trained(tmp_path)
+    model.embedded("val", "image")
+    later = time.time() + 10
+    os.utime(run.model_file, (later, later))
+    _, embeddings = model.embedded("val", "image")
+    assert embeddings[0, 0] == 2.0 and len(model.calls) == 2
+
+
+def test_embedded_cache_names_the_classes(tmp_path, fake_split):
+    cache = MemoryCache()
+    run, model = trained(tmp_path, ("DOG", "CAT"), cache)
+    model.embedded("val", "image")
+    assert list(cache.entries) == [run.model_file.parent / "val_image_embeddings_cat_dog.pt"]
+    # A model of every class shares nothing with it.
+    every_cache = MemoryCache()
+    every_run, every = trained(tmp_path, None, every_cache)
+    every.embedded("val", "image")
+    assert list(every_cache.entries) == [every_run.model_file.parent / "val_image_embeddings.pt"]
+
+
+def test_embedded_cache_on_disk(tmp_path, fake_split):
+    run, model = trained(tmp_path, ("CAT",), FileCache())
+    _, first = model.embedded("val", "image")
+    assert (run.folder / "val_image_embeddings_cat.pt").exists()
+    _, again = model.embedded("val", "image")
+    assert torch.equal(again.cpu(), first.cpu()) and len(model.calls) == 1
+
+
+def test_output_file_is_next_to_the_encoder_weights(tmp_path):
+    start = tmp_path / "other" / "model.pt"
+    start.parent.mkdir()
+    torch.save({"audio_encoder": nn.Linear(4, 3).state_dict(), "image_encoder": nn.Linear(4, 3).state_dict()}, start)
+    setup = make_setup(tmp_path / "run", image=Encoder("tiny"), audio=Encoder("tiny", start=start, frozen=True))
+    run = Run(setup, "tiny")
+    run.save_best(Model(setup), 1, {})
+    # The frozen audio encoder is saved with the run, so both come from its model.pt.
+    model = run.load()
+    assert model.output_file("image", "map.png") == run.folder / "map.png"
+    assert model.output_file("audio", "map.png") == run.folder / "map.png"
+    # A setup that trains nothing loads straight from where it starts.
+    frozen_only = Run(make_setup(tmp_path / "frozen", image=Encoder("tiny", start=start, frozen=True)), "tiny").load()
+    assert frozen_only.output_file("image", "map.png") == start.parent / "map.png"

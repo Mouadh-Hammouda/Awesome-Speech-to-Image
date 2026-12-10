@@ -52,8 +52,6 @@ class Model(nn.Module):
             if MODALITIES[modality].channels_last and device.type == "cuda":
                 self.encoders[modality].to(memory_format=torch.channels_last)
         self.ema = None
-        # The file each encoder was loaded from, for caches of its embeddings.
-        self.sources = {}
         self.to(device)
 
     def frozen(self):

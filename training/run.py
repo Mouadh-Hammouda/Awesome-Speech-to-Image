@@ -4,10 +4,12 @@ and how its metrics and best result are read back as values."""
 import csv
 import dataclasses
 import json
+import time
 from pathlib import Path
 
 import torch
 
+from data_processing.dataset import Split
 from training.evaluation import search_name
 from training.model import Model, device, load_setup
 
@@ -143,11 +145,13 @@ class Run:
         return file
 
     def load_start(self, model, skip=()):
-        # Each encoder's start weights, for those not in skip.
+        # Each encoder's start weights, for those not in skip; returns the modalities loaded.
+        loaded = []
         for modality, spec in self.setup.encoders.items():
             if spec.start is not None and modality not in skip:
                 model.encoders[modality].load_state_dict(encoder_weights(torch.load(spec.start, map_location=device), modality, spec.start))
-                model.sources[modality] = spec.start
+                loaded.append(modality)
+        return loaded
 
     def load_best(self, model):
         # The weights model.pt holds, into the encoders that are evaluated; returns the modalities it held.
@@ -158,22 +162,22 @@ class Run:
             key = f"{modality}_encoder" if f"{modality}_encoder" in saved else "model" if modality in model.trained() else None
             if has_weights(model.encoders[modality]) and key in saved:
                 model.evaluated(modality).load_state_dict(saved[key])
-                model.sources[modality] = self.model_file
                 loaded.append(modality)
         return loaded
 
-    def load(self):
+    def load(self, cache=None):
         # The model ready for search: what model.pt holds, and the start weights of encoders it does not hold.
-        # A setup that trains nothing (e.g. speech_to_image) needs no model.pt.
-        model = Model(self.setup)
+        # A setup that trains nothing (e.g. speech_to_image) needs no model.pt. cache defaults to files on disk.
+        model = TrainedModel(self.setup, self.classes, cache or FileCache())
         if not self.model_file.exists() and model.trained():
             raise SystemExit(f"{self.model_file} does not exist: train it with python3 train.py {self.name}" + (f" --classes {' '.join(self.classes)}" if self.classes else ""))
         loaded = self.load_best(model) if self.model_file.exists() else []
-        self.load_start(model, skip=loaded)
+        started = self.load_start(model, skip=loaded)
+        model.sources = {modality: self.model_file for modality in loaded}
+        model.sources.update({modality: self.setup.encoders[modality].start for modality in started})
         for modality, encoder in model.encoders.items():
             if has_weights(encoder) and modality not in model.sources:
                 raise SystemExit(f"setup {self.name} has no weights for its {modality} encoder")
-        model.name, model.class_names, model.run = self.name, self.classes, self
         return model.eval()
 
     def results(self):
@@ -232,17 +236,62 @@ class Run:
                 writer.writeheader()
             writer.writerow({key: value if isinstance(value, int) else float(f"{value:.6g}") for key, value in row.items()})
 
-    def embeddings(self, model, modality, split, embed):
-        # A split's embeddings, cached next to the file the encoder was loaded from, which is another run's model.pt
-        # when the encoder starts from one. They are out of date once that file has been retrained.
-        source = model.sources[modality]
+
+class FileCache:
+    # Cached embeddings as .pt files on disk; a file's modification time is when it was written.
+    def written(self, file):
+        return file.stat().st_mtime if file.exists() else None
+
+    def read(self, file):
+        return torch.load(file, map_location=device)
+
+    def write(self, file, embeddings):
+        torch.save(embeddings.cpu(), file)
+
+
+class MemoryCache:
+    # Cached embeddings kept in memory under the file names FileCache would use, for tests.
+    def __init__(self):
+        self.entries = {}
+
+    def written(self, file):
+        return self.entries[file][0] if file in self.entries else None
+
+    def read(self, file):
+        return self.entries[file][1].to(device)
+
+    def write(self, file, embeddings):
+        self.entries[file] = time.time(), embeddings.cpu()
+
+
+class TrainedModel(Model):
+    # A model loaded by Run.load: also hands out the Splits of the classes it was trained on (all for None), their cached
+    # unit embeddings, and where results about one of its encoders go.
+    def __init__(self, setup, classes, cache):
+        super().__init__(setup)
+        self.classes, self.cache = classes, cache
+        # The file each encoder's weights were loaded from, set by Run.load.
+        self.sources = {}
+
+    def split(self, split):
+        return Split(split, self.classes)
+
+    def output_file(self, modality, name):
+        # Next to the weights the encoder was loaded from, which are another run's model.pt when it starts from one.
+        return self.sources[modality].parent / name
+
+    def embedded(self, split, modality):
+        # A split's Split and the unit embeddings of its inputs of a modality, cached next to the encoder's weights.
+        # They are out of date once those weights have been retrained.
+        data = self.split(split)
         suffix = "" if self.classes is None else f"_{class_suffix(self.classes)}"
-        cache_file = source.parent / f"{split}_{modality}_embeddings{suffix}.pt"
-        if cache_file.exists() and cache_file.stat().st_mtime > source.stat().st_mtime:
-            return torch.load(cache_file, map_location=device)
-        embeddings = embed()
-        torch.save(embeddings.cpu(), cache_file)
-        return embeddings
+        file = self.output_file(modality, f"{split}_{modality}_embeddings{suffix}.pt")
+        written = self.cache.written(file)
+        if written is not None and written > self.sources[modality].stat().st_mtime:
+            return data, self.cache.read(file)
+        embeddings = self.embed_all(modality, data)
+        self.cache.write(file, embeddings)
+        return data, embeddings
 
 
 def load_trained(setup_name, class_names=None):

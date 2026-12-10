@@ -18,8 +18,6 @@ from matplotlib.lines import Line2D
 from matplotlib.offsetbox import AnnotationBbox, OffsetImage, TextArea, VPacker
 from PIL import Image
 from common import CLASSES
-from data_processing.dataset import Split
-from retrieval.caption_retrieval import embed_split
 from training.run import load_trained
 
 SPLIT = "val"
@@ -71,8 +69,8 @@ def main():
         raise SystemExit(f"MAP_CLASSES {unknown} are not in common.CLASSES ({', '.join(CLASSES)})")
 
     model = load_trained(MODEL_SETUP)
-    data = Split(SPLIT, model.class_names)
-    _, image_embeddings = embed_split(model, SPLIT)
+    data, image_embeddings = model.embedded(SPLIT, "image")
+    output_file = model.output_file("image", f"{SPLIT}_semantic_map.png")
 
     image_classes = [data.main_class_name(image) for image in range(len(data.image_ids))]
     kept = [image for image, name in enumerate(image_classes) if name in class_names]
@@ -93,9 +91,8 @@ def main():
     handles = draw_map(axis, caption_positions, caption_colours, image_positions, image_colours, class_names, "images")
     axis.set_title(f"{SPLIT}: x = text caption, o = image embedded by the CNN", fontsize=12)
     figure.legend(handles=handles, loc="lower center", ncol=4, fontsize=9, frameon=False)
-    figure.suptitle(f"each o sits among the {NEIGHBOURS} captions shown here that are closest to it\n({model.sources['image']})", fontsize=9, color="grey")
+    figure.suptitle(f"each o sits among the {NEIGHBOURS} captions shown here that are closest to it\n({output_file.parent})", fontsize=9, color="grey")
     figure.tight_layout(rect=(0, 0.07, 1, 0.98))
-    output_file = model.sources["image"].parent / f"{SPLIT}_semantic_map.png"
     figure.savefig(output_file, dpi=150)
     print(f"wrote {output_file}")
 

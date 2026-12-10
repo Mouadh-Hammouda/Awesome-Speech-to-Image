@@ -7,7 +7,6 @@ if __package__ in (None, ""):
 
 import torch
 from common import CLASSES
-from data_processing.dataset import Split
 from tools.plots import plot_confusion
 from training.evaluation import NOT_AVERAGED, PRECISION_K, RECALL_KS, Search, embed
 from training.run import load_trained
@@ -20,7 +19,8 @@ MODEL_SETUP = "speech_to_caption"
 @torch.no_grad()
 def main():
     # Speech -> caption metrics of the trained audio CNN, overall and per class, and the class confusion matrix; the image CNN is not used.
-    data, model = Split(SPLIT), load_trained(MODEL_SETUP)
+    model = load_trained(MODEL_SETUP)
+    data = model.split(SPLIT)
     embeddings = embed(model, data, ("audio", "text"))
     search = Search(data, embeddings, "audio", "text")
     own = search.metrics(per_class=True)
@@ -40,7 +40,7 @@ def main():
             print(f"{name:<10}{own[f'{name} queries']:>7}{own[f'{name} R@1']:>7.1f}{own[f'{name} P@{PRECISION_K}']:>8.1f}{own[f'{name} lift@{PRECISION_K}']:>9.1f}{note}")
     print(f"{'average':<10}{'':>14}{own[f'class P@{PRECISION_K}']:>8.1f}{own[f'class lift@{PRECISION_K}']:>9.1f}")
 
-    output_file = model.sources["audio"].with_name(f"{SPLIT}_speech_confusion_matrix.png")
+    output_file = model.output_file("audio", f"{SPLIT}_speech_confusion_matrix.png")
     plot_confusion(search.confusion(), [*CLASSES, "OTHER"], output_file, f"{SPLIT}: classes of each clip's top-{PRECISION_K} captions (speech -> caption)")
     print(f"\nwrote {output_file}")
 

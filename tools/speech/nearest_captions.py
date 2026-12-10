@@ -6,7 +6,6 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import torch
-from data_processing.dataset import Split
 from training.evaluation import Search, embed
 from training.model import device
 from training.run import load_trained
@@ -23,8 +22,9 @@ SEED = 0
 @torch.no_grad()
 def main():
     # For some clips: what was said, and the captions the clip lands closest to (✓ its own caption, ≈ another caption of the same photo).
-    data = Split(SPLIT)
-    embeddings = embed(load_trained(MODEL_SETUP), data, ("audio", "text"))
+    model = load_trained(MODEL_SETUP)
+    data = model.split(SPLIT)
+    embeddings = embed(model, data, ("audio", "text"))
     search, same_photo = Search(data, embeddings, "audio", "text"), Search(data, embeddings, "audio", "text", by_image=True)
     ranks = search.ranks().cpu()
     candidates = (ranks > 1).nonzero().squeeze(1) if ONLY_MISSES else torch.arange(len(ranks))
