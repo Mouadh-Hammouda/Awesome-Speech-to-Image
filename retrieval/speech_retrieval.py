@@ -1,4 +1,4 @@
-"""Live speech from the microphone, turned into what a trained audio encoder takes."""
+"""Live speech from the microphone, trimmed to the speech; Model.embed_query("audio", ...) embeds it."""
 
 import numpy as np
 import sounddevice
@@ -6,7 +6,6 @@ import torch
 import torchaudio
 
 from common import SAMPLE_RATE
-from data_processing.audio_data import log_mel, pad
 
 # Frames quieter than this share of the loudest one are trimmed from both ends of a recording.
 SILENCE_THRESHOLD = 0.05
@@ -22,12 +21,6 @@ def trim_silence(audio):
     loudness = frames.pow(2).mean(dim=1).sqrt()
     loud = (loudness > SILENCE_THRESHOLD * loudness.max()).nonzero().flatten()
     return audio[loud[0] * frame:(loud[-1] + 1) * frame]
-
-
-@torch.no_grad()
-def embed_speech(model, audio):
-    # A mono waveform at SAMPLE_RATE -> its unit embedding, with the same log-mel the model was trained on.
-    return model.embed("audio", pad([log_mel(audio.float())]))[0]
 
 
 class Recorder:

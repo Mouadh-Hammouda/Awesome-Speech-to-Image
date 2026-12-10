@@ -7,13 +7,11 @@ if __package__ in (None, ""):
 
 import matplotlib.pyplot as plt
 from matplotlib.widgets import RadioButtons, TextBox
-from models.caption_text_encoder import CaptionTextEncoder
 from retrieval.image_index import ImageIndex
 from retrieval.result_grid import make_window, set_status, show_results
-from training.model import device
 from training.run import load_trained
 
-# The training setup whose image encoder to search with: any with an image encoder, e.g. image_resnet or speech_to_image.
+# The training setup whose image encoder to search with: any with a text and an image encoder, e.g. image_resnet or speech_to_image.
 MODEL_SETUP = "image_to_caption"
 # The classes that model was trained on, which are also the images searched; None is every image.
 MODEL_CLASSES = None
@@ -25,7 +23,6 @@ def main():
     # A window with a caption box: type a caption, press Enter, and the closest images are shown.
     print("Loading model...", flush=True)
     model = load_trained(MODEL_SETUP, MODEL_CLASSES)
-    text_encoder = CaptionTextEncoder(device)
     index = ImageIndex(model)
     index.load(SEARCH_SPLITS[0])
 
@@ -40,7 +37,7 @@ def main():
         if not caption:
             return
         split = split_buttons.value_selected
-        show_results(axes, *index.search(text_encoder.embed([caption])[0], split, TOP_K))
+        show_results(axes, *index.search(model.embed_query("text", caption), split, TOP_K))
         set_status(figure, f"{split}: {caption}")
 
     def change_split(split):
