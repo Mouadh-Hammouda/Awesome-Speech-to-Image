@@ -17,13 +17,18 @@ def augment(images, size=IMAGE_SIZE):
     images = colour_jitter(images)
     images = random_grayscale(images, GRAYSCALE_PROBABILITY)
     images = random_erase(images, ERASE_PROBABILITY, ERASE_AREA)
-    return images.contiguous(memory_format=torch.channels_last)
+    return fast_layout(images)
+
+
+def fast_layout(images):
+    # channels_last speeds up convolutions on CUDA but makes their backward pass about twice as slow on MPS.
+    return images.contiguous(memory_format=torch.channels_last if images.device.type == "cuda" else torch.contiguous_format)
 
 
 def resize(images, size=IMAGE_SIZE):
     # For evaluation and search: interpolated as augment does for an uncropped image.
     images = F.interpolate(images.float(), size=size, mode="bilinear", align_corners=False)
-    return images.contiguous(memory_format=torch.channels_last)
+    return fast_layout(images)
 
 
 def random_resized_crop_and_flip(images, min_area, size):

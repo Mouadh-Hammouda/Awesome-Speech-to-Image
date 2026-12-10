@@ -1,10 +1,10 @@
-import csv
+"""Log-mel spectrograms of speech: extraction, padding into batches, and augmentation."""
 
-import numpy as np
 import torch
 import torch.nn.functional as F
-from common import DATA_DIR, FEATURES_DIR, N_MELS, RAW_DIR, audio_files, caption_file
-from data_processing.caption_data import image_classes
+import torchaudio
+
+from common import HOP_LENGTH, MAX_FRAMES, N_FFT, N_MELS, SAMPLE_RATE
 
 # Random speed change of up to this share in training.
 SPEED = 0.1
@@ -12,42 +12,12 @@ SPEED = 0.1
 FREQUENCY_MASKS, FREQUENCY_WIDTH = 2, 12
 TIME_MASKS, TIME_WIDTH = 2, 40
 
+mel_spectrogram = torchaudio.transforms.MelSpectrogram(SAMPLE_RATE, n_fft=N_FFT, hop_length=HOP_LENGTH, n_mels=N_MELS, f_min=20, f_max=7600)
 
-class AudioSplit:
-    # The cached clips of a split with the caption vector of what each says; the captions are only training targets.
-    def __init__(self, split):
-        mels_file, offsets_file = audio_files(split)
-        for file in (FEATURES_DIR / f"{split}_image_ids.txt", mels_file, offsets_file, caption_file(split)):
-            if not file.exists():
-                raise SystemExit(f"{file} is missing: run the data steps in README.md first (cache_images, cache_audio, extract_caption_features, reduce_caption_features).")
-        image_ids = (FEATURES_DIR / f"{split}_image_ids.txt").read_text().split()
-        image_index = {image_id: index for index, image_id in enumerate(image_ids)}
-        with open(DATA_DIR / f"{split}_meta.csv", newline="") as file:
-            rows = list(csv.DictReader(file))
-        self.caption_images = torch.tensor([image_index[row["image_id"]] for row in rows])
-        self.captions = torch.from_numpy(np.load(caption_file(split))).float()
-        # What each clip says, the photo it describes (only shown by the tools), and the classes of that photo, from its captions' words.
-        self.texts = [row["caption"].capitalize() for row in rows]
-        self.image_files = [RAW_DIR / split / f"{image_id}.jpg" for image_id in image_ids]
-        self.image_classes, self.image_main_classes = image_classes(rows, self.caption_images, len(image_ids))
-        self.mels = np.load(mels_file, mmap_mode="r")
-        self.offsets = np.load(offsets_file)
-        if len(self.offsets) - 1 != len(rows):
-            raise SystemExit(f"{mels_file} does not match {split}_meta.csv: run cache_audio.py again.")
 
-    def __len__(self):
-        return len(self.captions)
-
-    def clips(self, rows, speed=0.0):
-        # (frames, N_MELS) tensors of the given rows; with speed > 0 each is stretched in time by a random factor.
-        clips = []
-        for row in rows.tolist():
-            clip = torch.from_numpy(np.array(self.mels[self.offsets[row]:self.offsets[row + 1]]))
-            if speed:
-                length = max(8, round(len(clip) / np.random.uniform(1 - speed, 1 + speed)))
-                clip = F.interpolate(clip.T[None].float(), size=length, mode="linear", align_corners=False)[0].T.half()
-            clips.append(clip)
-        return clips
+def log_mel(samples):
+    # Mono waveform at SAMPLE_RATE -> (frames, N_MELS) float16 log-mel, cut to MAX_FRAMES. Used for the cache and for live speech.
+    return torch.log(mel_spectrogram(samples) + 1e-6).T[:MAX_FRAMES].half()
 
 
 def pad(clips):
@@ -57,6 +27,16 @@ def pad(clips):
     for index, clip in enumerate(clips):
         mels[index, :, :len(clip)] = clip.T
     return mels, lengths
+
+
+def change_speed(mels, lengths, speed=SPEED):
+    # Stretches each clip of a padded batch in time by its own random factor, then pads the batch again.
+    factors = torch.empty(len(lengths)).uniform_(1 - speed, 1 + speed)
+    new_lengths = (lengths.cpu() / factors).round().long().clamp(min=8)
+    stretched = torch.zeros(len(mels), N_MELS, int(new_lengths.max()), device=mels.device)
+    for index, (length, new_length) in enumerate(zip(lengths.tolist(), new_lengths.tolist())):
+        stretched[index, :, :new_length] = F.interpolate(mels[index:index + 1, :, :length].float(), size=new_length, mode="linear", align_corners=False)[0]
+    return stretched, new_lengths.to(mels.device)
 
 
 def random_bands(size, extents, count, max_width):
@@ -81,3 +61,9 @@ def spec_augment(mels, lengths):
     frequency = random_bands(N_MELS, torch.full_like(lengths, N_MELS), FREQUENCY_MASKS, FREQUENCY_WIDTH)
     time = random_bands(steps, lengths, TIME_MASKS, TIME_WIDTH)
     return torch.where(frequency[:, :, None] | time[:, None, :], mean[:, None, None], mels)
+
+
+def augment_speech(inputs):
+    # A training batch's (mels, lengths) on the device: random speed change, then SpecAugment.
+    mels, lengths = change_speed(*inputs)
+    return spec_augment(mels, lengths), lengths

@@ -1,5 +1,6 @@
 import numpy as np
 import torch
+import torch.nn as nn
 import torch.nn.functional as F
 from transformers import AutoModel, AutoTokenizer
 
@@ -18,6 +19,16 @@ def centre(embeddings, mean):
 def project(embeddings, directions):
     # Into the latent space shared with the images; unit length again afterwards.
     return F.normalize(embeddings @ directions, dim=-1)
+
+
+class CaptionVectors(nn.Module):
+    # The "text" encoder of a training setup: the caption space is frozen BGE-M3, so its inputs are the
+    # stored caption vectors from data_processing/, already unit length. Typed captions go through CaptionTextEncoder.
+    def forward(self, vectors):
+        return vectors.float()
+
+    def architecture(self):
+        return {"name": f"frozen BGE-M3, centred, PCA to {EMBEDDING_SIZE}-d", "output": EMBEDDING_SIZE, "parameters": 0}
 
 
 class CaptionTextEncoder:

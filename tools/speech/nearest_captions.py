@@ -6,10 +6,12 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import torch
-from data_processing.audio_data import AudioSplit
-from retrieval.speech_retrieval import device, embed_clips, load_audio_encoder
+from data_processing.dataset import Split
+from training.model import device, load_trained
 
 SPLIT = "val"
+# The training setup whose audio encoder to look at, e.g. speech_to_image_tuned.
+MODEL_SETUP = "speech_to_caption"
 COUNT = 10
 ONLY_MISSES = False
 TOP_K = 5
@@ -19,14 +21,14 @@ SEED = 0
 @torch.no_grad()
 def main():
     # For some clips: what was said, and the captions the clip lands closest to (✓ its own caption, ≈ another caption of the same photo).
-    data = AudioSplit(SPLIT)
-    audio = embed_clips(load_audio_encoder(), data.clips(torch.arange(len(data))))
+    data = Split(SPLIT)
+    audio = load_trained(MODEL_SETUP).embed_all("audio", data)
     scores = (audio @ data.captions.to(device).T).cpu()
     top_scores, top_rows = scores.topk(TOP_K, dim=1)
     ranks = (scores > scores.diagonal()[:, None]).sum(dim=1) + 1
-    candidates = (ranks > 1).nonzero().squeeze(1) if ONLY_MISSES else torch.arange(len(data))
+    candidates = (ranks > 1).nonzero().squeeze(1) if ONLY_MISSES else torch.arange(len(ranks))
     chosen = candidates[torch.randperm(len(candidates), generator=torch.Generator().manual_seed(SEED))[:COUNT]]
-    print(f"{SPLIT}: {len(candidates):,} of {len(data):,} clips {'miss their own caption at rank 1' if ONLY_MISSES else 'in total'}; showing {len(chosen)}\n")
+    print(f"{SPLIT}: {len(candidates):,} of {len(ranks):,} clips {'miss their own caption at rank 1' if ONLY_MISSES else 'in total'}; showing {len(chosen)}\n")
     for row in chosen.tolist():
         print(f"clip {row}, said: {data.texts[row]}   (own caption at rank {ranks[row]})")
         for rank, (score, item) in enumerate(zip(top_scores[row].tolist(), top_rows[row].tolist()), start=1):

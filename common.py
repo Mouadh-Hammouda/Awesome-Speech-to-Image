@@ -11,7 +11,6 @@ RAW_DIR = Path("data/raw")
 # Prepared data from data_processing/.
 FEATURES_DIR = DATA_DIR / "features"
 SPLITS = ["train", "val"]
-RESULTS_DIR = Path("results/image_to_caption_plain_cnn_wide_2conv_mlp")
 
 # Larger than the CNN input, so random crops keep detail.
 CACHE_SIZE = 224
@@ -27,7 +26,7 @@ N_FFT = 400
 HOP_LENGTH = 160
 MAX_FRAMES = 1000
 
-# Caption words per class, for diagnostics only.
+# Caption words per class, for diagnostics and for training on some classes only.
 CLASSES = {
     "CAT": {"CAT", "CATS", "KITTEN", "KITTENS", "KITTY"},
     "DOG": {"DOG", "DOGS", "PUPPY", "PUPPIES"},
@@ -51,17 +50,20 @@ NOT_CLASS_PHRASES = re.compile(
 )
 
 
-def model_file():
-    return RESULTS_DIR / "model.pt"
+def class_suffix(class_names=None):
+    return "all" if class_names is None else "_".join(sorted(name.lower() for name in class_names))
+
+
+def model_file(results_dir, class_names=None):
+    # A model trained on only some classes gets its own folder, e.g. cat_dog/, so it never overwrites another.
+    if class_names is None:
+        return results_dir / "model.pt"
+    return results_dir / class_suffix(class_names) / "model.pt"
 
 
 def caption_file(split):
     # The size is in the name, so these never mix with the full BGE-M3 vectors in {split}_text.npy.
     return FEATURES_DIR / f"{split}_text_{EMBEDDING_SIZE}.npy"
-
-
-def speech_model_file():
-    return RESULTS_DIR.parent / "speech_to_caption" / "model.pt"
 
 
 def audio_files(split):

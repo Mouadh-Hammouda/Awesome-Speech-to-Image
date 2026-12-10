@@ -1,1 +1,1 @@
-"""Image and caption encoder model definitions."""
+"""Image, audio, and caption encoder architectures."""

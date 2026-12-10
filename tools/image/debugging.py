@@ -16,10 +16,13 @@ from PIL import Image
 from sklearn.metrics import ConfusionMatrixDisplay
 from data_processing.caption_data import class_votes, main_class
 from models.caption_text_encoder import CaptionTextEncoder
-from retrieval.caption_retrieval import device, embed_split, load_image_encoder
+from retrieval.caption_retrieval import embed_split
+from training.model import device, load_trained
 from common import CLASSES, DATA_DIR, caption_file
 
 SPLIT = "val"
+# The training setup whose image encoder to look at, e.g. image_resnet.
+MODEL_SETUP = "image_to_caption"
 TEMPERATURE = 0.05
 CLASS_NAMES = [*CLASSES, "OTHER"]
 HOVER_PIXELS = 6
@@ -48,8 +51,7 @@ def class_embeddings(text_encoder):
 
 @torch.no_grad()
 def main():
-    image_encoder = load_image_encoder()
-    image_files, image_embeddings = embed_split(image_encoder, SPLIT)
+    image_files, image_embeddings = embed_split(load_trained(MODEL_SETUP), SPLIT)
     labels = true_classes(image_files)
 
     probabilities = (image_embeddings.to(device) @ class_embeddings(CaptionTextEncoder(device)).to(device).T / TEMPERATURE).softmax(dim=1).cpu()

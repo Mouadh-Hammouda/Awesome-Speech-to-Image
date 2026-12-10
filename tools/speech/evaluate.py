@@ -6,29 +6,31 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import torch
-from common import CLASSES, speech_model_file
-from data_processing.audio_data import AudioSplit
-from retrieval.speech_retrieval import device, embed_clips, load_audio_encoder
-from tools.image.plot_training import plot_confusion
+from common import CLASSES
+from data_processing.dataset import Split
+from tools.plots import plot_confusion
+from training.model import device, load_trained
 from training.metrics import NOT_AVERAGED, PRECISION_K, RECALL_KS, class_confusion, class_precision, ranking_metrics, recall
 
 SPLIT = "val"
+# The training setup whose audio encoder to look at, e.g. speech_to_image_tuned.
+MODEL_SETUP = "speech_to_caption"
 
 
 @torch.no_grad()
 def main():
     # Speech -> caption metrics of the trained audio CNN, overall and per class, and the class confusion matrix; the image CNN is not used.
-    data = AudioSplit(SPLIT)
-    audio = embed_clips(load_audio_encoder(), data.clips(torch.arange(len(data))))
+    data, model = Split(SPLIT), load_trained(MODEL_SETUP)
+    audio = model.embed_all("audio", data)
     captions, caption_images = data.captions.to(device), data.caption_images.to(device)
     scores = audio @ captions.T
-    rows = torch.arange(len(data), device=device)
+    rows = torch.arange(len(captions), device=device)
     own = ranking_metrics(scores, rows)
     same_photo = recall(scores, caption_images[:, None] == caption_images[None])
     clip_classes = data.image_classes.to(device)[caption_images]
     classes = class_precision(scores, clip_classes, clip_classes, list(CLASSES))
 
-    print(f"{SPLIT}: {len(data):,} clips; each ranks the {len(data):,} caption vectors of the split\n")
+    print(f"{SPLIT}: {len(captions):,} clips; each ranks the {len(captions):,} caption vectors of the split\n")
     print(f"{'':<14}{'R@1':>7}{'R@5':>7}{'R@10':>7}{'MRR':>7}{'median rank':>13}")
     print(f"{'own caption':<14}" + "".join(f"{own[f'R@{k}']:>7.1f}" for k in RECALL_KS) + f"{own['MRR']:>7.3f}{own['median rank']:>13.0f}")
     print(f"{'same photo':<14}" + "".join(f"{value:>7.1f}" for value in same_photo) + "   (a hit if any caption of the clip's photo is in the top k)")
@@ -44,8 +46,8 @@ def main():
 
     class_names = [*CLASSES, "OTHER"]
     clip_main_classes = data.image_main_classes.to(device)[caption_images]
-    output_file = speech_model_file().with_name(f"{SPLIT}_confusion_matrix.png")
-    plot_confusion(class_confusion(audio, captions, rows, clip_main_classes, len(class_names)), class_names, output_file, f"{SPLIT}: classes of each clip's top-{PRECISION_K} captions (speech -> caption)")
+    output_file = model.sources["audio"].with_name(f"{SPLIT}_speech_confusion_matrix.png")
+    plot_confusion(class_confusion(audio, captions, clip_main_classes, clip_main_classes, len(class_names)), class_names, output_file, f"{SPLIT}: classes of each clip's top-{PRECISION_K} captions (speech -> caption)")
     print(f"\nwrote {output_file}")
 
 

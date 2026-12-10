@@ -1,1 +1,1 @@
-"""Shared inference and caption-based image search."""
+"""Image search by typed captions and by speech."""

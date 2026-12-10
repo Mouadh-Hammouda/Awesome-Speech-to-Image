@@ -8,3 +8,4 @@ pillow
 matplotlib
 scikit-learn
 tqdm
+sounddevice

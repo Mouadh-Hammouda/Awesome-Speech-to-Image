@@ -18,11 +18,14 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.offsetbox import AnnotationBbox, OffsetImage, TextArea, VPacker
 from PIL import Image
-from common import CLASSES, DATA_DIR, caption_file, model_file
+from common import CLASSES, DATA_DIR, caption_file
 from data_processing.caption_data import main_class
-from retrieval.caption_retrieval import embed_split, load_image_encoder
+from retrieval.caption_retrieval import embed_split
+from training.model import load_trained
 
 SPLIT = "val"
+# The training setup whose image encoder to map, e.g. image_resnet.
+MODEL_SETUP = "image_to_caption"
 # None shows every class.
 MAP_CLASSES = ("CAT", "DOG", "PIZZA", "PLANE", "CAR")
 # Each o is placed among this many of its closest text captions.
@@ -84,8 +87,8 @@ def main():
     if unknown:
         raise SystemExit(f"MAP_CLASSES {unknown} are not in common.CLASSES ({', '.join(CLASSES)})")
 
-    image_encoder = load_image_encoder()
-    image_files, image_embeddings = embed_split(image_encoder, SPLIT)
+    model = load_trained(MODEL_SETUP)
+    image_files, image_embeddings = embed_split(model, SPLIT)
     captions_of, rows_of = read_captions(SPLIT)
 
     image_classes = [image_class(captions_of.get(image_file.stem, [])) for image_file in image_files]
@@ -110,9 +113,9 @@ def main():
     handles = draw_map(axis, caption_positions, caption_colours, image_positions, image_colours, class_names, "images")
     axis.set_title(f"{SPLIT}: x = text caption, o = image embedded by the CNN", fontsize=12)
     figure.legend(handles=handles, loc="lower center", ncol=4, fontsize=9, frameon=False)
-    figure.suptitle(f"each o sits among the {NEIGHBOURS} captions shown here that are closest to it\n({model_file()})", fontsize=9, color="grey")
+    figure.suptitle(f"each o sits among the {NEIGHBOURS} captions shown here that are closest to it\n({model.sources['image']})", fontsize=9, color="grey")
     figure.tight_layout(rect=(0, 0.07, 1, 0.98))
-    output_file = model_file().parent / f"{SPLIT}_semantic_map.png"
+    output_file = model.sources["image"].parent / f"{SPLIT}_semantic_map.png"
     figure.savefig(output_file, dpi=150)
     print(f"wrote {output_file}")
 

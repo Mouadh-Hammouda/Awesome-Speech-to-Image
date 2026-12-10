@@ -11,15 +11,8 @@ if __package__ in (None, ""):
 import numpy as np
 import soundfile
 import torch
-import torchaudio
-from common import DATA_DIR, FEATURES_DIR, HOP_LENGTH, MAX_FRAMES, N_FFT, N_MELS, RAW_DIR, SAMPLE_RATE, SPLITS, audio_files, print_progress
-
-mel_spectrogram = torchaudio.transforms.MelSpectrogram(SAMPLE_RATE, n_fft=N_FFT, hop_length=HOP_LENGTH, n_mels=N_MELS, f_min=20, f_max=7600)
-
-
-def log_mel(samples):
-    # Waveform at SAMPLE_RATE -> (frames, N_MELS) float16 log-mel, cut to MAX_FRAMES.
-    return torch.log(mel_spectrogram(samples) + 1e-6).T[:MAX_FRAMES].half()
+from common import DATA_DIR, FEATURES_DIR, HOP_LENGTH, MAX_FRAMES, N_MELS, RAW_DIR, SAMPLE_RATE, SPLITS, audio_files, print_progress
+from data_processing.audio_data import log_mel
 
 
 def frame_count(path):

@@ -62,12 +62,6 @@ class ImageEncoderCNN(nn.Module):
         }
 
 
-def load_plain(saved):
-    model = ImageEncoderCNN(saved.get("image_size", 128))
-    model.load_state_dict(saved["model"])
-    return model
-
-
 if __name__ == "__main__":
     from torchsummary import summary
 
