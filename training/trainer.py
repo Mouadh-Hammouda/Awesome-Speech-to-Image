@@ -6,7 +6,8 @@ import time
 
 import torch
 
-from data_processing.dataset import ROW_MODALITIES, Split
+from data_processing.dataset import Split
+from data_processing.modality import MODALITIES
 from tools.plots import plot_confusion, plot_run
 from training.console import TrainingDisplay
 from training.losses import contrastive
@@ -37,7 +38,7 @@ def train_epoch(model, optimizer, scheduler, scaler, data, display):
         image_indices = data.caption_images[rows] if setup.batch == "rows" else images
         embeddings, keys = {}, {}
         for modality in paired:
-            if modality in ROW_MODALITIES:
+            if MODALITIES[modality].per_row:
                 embeddings[modality] = model.embed(modality, data.inputs(modality, rows), training=True)
                 keys[modality] = (data.caption_images[rows].to(device), rows.to(device))
             else:

@@ -5,7 +5,7 @@ from functools import cached_property
 import torch
 
 from common import CLASSES
-from data_processing.dataset import ROW_MODALITIES
+from data_processing.modality import MODALITIES
 
 RECALL_KS = (1, 5, 10)
 PRECISION_K = 10
@@ -41,7 +41,7 @@ class Search:
         device = self.queries.device
         query_indices, target_indices = indices_of(data, query, image_count), indices_of(data, target, image_count)
         query_images, target_images = data.image_of(query)[query_indices].to(device), data.image_of(target)[target_indices].to(device)
-        by_row = query in ROW_MODALITIES and target in ROW_MODALITIES and not by_image
+        by_row = MODALITIES[query].per_row and MODALITIES[target].per_row and not by_image
         self.query_own = query_indices.to(device) if by_row else query_images
         self.target_own = target_indices.to(device) if by_row else target_images
         classes, main_classes = data.image_classes.to(device), data.image_main_classes.to(device)
