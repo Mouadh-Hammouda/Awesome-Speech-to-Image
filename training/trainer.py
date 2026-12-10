@@ -6,22 +6,13 @@ import time
 
 import torch
 
-from common import CLASSES
 from data_processing.dataset import ROW_MODALITIES, Split
 from tools.plots import plot_confusion, plot_run
 from training.console import TrainingDisplay
 from training.losses import contrastive
-from training.metrics import PRECISION_K, class_confusion, describe, search_metrics, summarise
+from training.evaluation import CLASS_NAMES, PRECISION_K, Search, describe, embed, evaluate, search_name
 from training.model import Model, device
 from training.run import Run
-
-# Queries are scored against all targets this many at a time, so 10,000 x 10,000 score matrices never sit in memory at once.
-EVAL_CHUNK_SIZE = 2048
-CLASS_NAMES = list(CLASSES)
-
-
-def search_name(search):
-    return "->".join(search)
 
 
 def epoch_batches(setup, data):
@@ -67,45 +58,6 @@ def train_epoch(model, optimizer, scheduler, scaler, data, display):
         total_loss += loss.item()
         display.batch_done(total_loss / step)
     return total_loss / len(batches)
-
-
-def indices_of(data, modality, image_count):
-    # The inputs of a modality that belong to the first image_count images (all when None).
-    if image_count is None:
-        return torch.arange(data.count(modality))
-    return (data.image_of(modality) < image_count).nonzero().squeeze(1)
-
-
-@torch.no_grad()
-def evaluate(model, data, image_count=None):
-    # The metrics of every search in setup.evaluate, keyed by search name, on the first image_count images (all by default).
-    searches = model.setup.evaluate
-    indices = {modality: indices_of(data, modality, image_count) for modality in dict.fromkeys(modality for search in searches for modality in search)}
-    embeddings = {modality: model.embed_all(modality, data, chosen) for modality, chosen in indices.items()}
-    results = {}
-    for query, target in searches:
-        query_images, target_images = data.image_of(query)[indices[query]].to(device), data.image_of(target)[indices[target]].to(device)
-        # Its own target is the exact row when both are rows (the caption a recording is a reading of), else its image.
-        both_rows = query in ROW_MODALITIES and target in ROW_MODALITIES
-        query_own = indices[query].to(device) if both_rows else query_images
-        target_own = indices[target].to(device) if both_rows else target_images
-        query_classes, target_classes = data.image_classes.to(device)[query_images], data.image_classes.to(device)[target_images]
-        chunks = []
-        for start in range(0, len(query_images), EVAL_CHUNK_SIZE):
-            end = start + EVAL_CHUNK_SIZE
-            scores = embeddings[query][start:end] @ embeddings[target].T
-            chunks.append(search_metrics(scores, query_own[start:end, None] == target_own[None, :], query_classes[start:end], target_classes))
-        results[search_name((query, target))] = summarise(chunks, CLASS_NAMES)
-    return results
-
-
-@torch.no_grad()
-def confusion(model, data, search):
-    # Rows: the main class of the query's image; columns: the share (%) of its top PRECISION_K targets in each class.
-    query, target = search
-    query_embeddings, target_embeddings = model.embed_all(query, data), model.embed_all(target, data)
-    main_classes = data.image_main_classes.to(device)
-    return class_confusion(query_embeddings, target_embeddings, main_classes[data.image_of(query).to(device)], main_classes[data.image_of(target).to(device)], len(CLASS_NAMES) + 1)
 
 
 def selection_score(setup, results):
@@ -222,5 +174,6 @@ def train(setup, name):
     # Confusion matrix of the first search, by the saved best model.
     run.load_best(model)
     output_image = run.folder / "val_confusion_matrix.png"
-    plot_confusion(confusion(model, val_data, setup.evaluate[0]), [*CLASS_NAMES, "OTHER"], output_image, f"val {search_name(setup.evaluate[0])}: classes of the top-{PRECISION_K} results, best model (epoch {best_epoch})")
+    search = Search(val_data, embed(model, val_data, setup.evaluate[0]), *setup.evaluate[0])
+    plot_confusion(search.confusion(), [*CLASS_NAMES, "OTHER"], output_image, f"val {search_name(setup.evaluate[0])}: classes of the top-{PRECISION_K} results, best model (epoch {best_epoch})")
     print(f"\nBest epoch {best_epoch}: {describe_score(setup, best_score)}, saved to {run.model_file}; curves and confusion matrix in {run.folder}/")

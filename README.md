@@ -99,9 +99,9 @@ training/
     setup.py                           Encoder, Pair, and Setup: the pieces a setup is made of
     setups/                            One file per trained model
     model.py                           A setup's encoders together; loads trained models back
-    trainer.py                         Training loop, evaluation, model selection, logging, checkpoint resume
+    trainer.py                         Training loop, model selection, logging, checkpoint resume
     losses.py                          Contrastive loss and learnable temperature
-    metrics.py                         Retrieval metrics
+    evaluation.py                      Search metrics, for training and the tools: own targets, recall, class precision
     console.py                         Progress bar of training
 retrieval/
     caption_retrieval.py               Image embeddings of a split, cached

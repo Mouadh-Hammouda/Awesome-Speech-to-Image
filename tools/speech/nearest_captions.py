@@ -7,6 +7,7 @@ if __package__ in (None, ""):
 
 import torch
 from data_processing.dataset import Split
+from training.evaluation import Search, embed
 from training.model import device
 from training.run import load_trained
 
@@ -23,17 +24,19 @@ SEED = 0
 def main():
     # For some clips: what was said, and the captions the clip lands closest to (✓ its own caption, ≈ another caption of the same photo).
     data = Split(SPLIT)
-    audio = load_trained(MODEL_SETUP).embed_all("audio", data)
-    scores = (audio @ data.captions.to(device).T).cpu()
-    top_scores, top_rows = scores.topk(TOP_K, dim=1)
-    ranks = (scores > scores.diagonal()[:, None]).sum(dim=1) + 1
+    embeddings = embed(load_trained(MODEL_SETUP), data, ("audio", "text"))
+    search, same_photo = Search(data, embeddings, "audio", "text"), Search(data, embeddings, "audio", "text", by_image=True)
+    ranks = search.ranks().cpu()
     candidates = (ranks > 1).nonzero().squeeze(1) if ONLY_MISSES else torch.arange(len(ranks))
     chosen = candidates[torch.randperm(len(candidates), generator=torch.Generator().manual_seed(SEED))[:COUNT]]
     print(f"{SPLIT}: {len(candidates):,} of {len(ranks):,} clips {'miss their own caption at rank 1' if ONLY_MISSES else 'in total'}; showing {len(chosen)}\n")
-    for row in chosen.tolist():
+    queries = chosen.to(device)
+    top_scores, top_rows = search.scores(queries).topk(TOP_K, dim=1)
+    owns, photos = (each.is_own(queries).gather(1, top_rows).tolist() for each in (search, same_photo))
+    for row, scores, items, own, photo in zip(chosen.tolist(), top_scores.tolist(), top_rows.tolist(), owns, photos):
         print(f"clip {row}, said: {data.texts[row]}   (own caption at rank {ranks[row]})")
-        for rank, (score, item) in enumerate(zip(top_scores[row].tolist(), top_rows[row].tolist()), start=1):
-            mark = "✓" if item == row else "≈" if data.caption_images[item] == data.caption_images[row] else " "
+        for rank, (score, item, is_own, is_photo) in enumerate(zip(scores, items, own, photo), start=1):
+            mark = "✓" if is_own else "≈" if is_photo else " "
             print(f"  {mark} {rank}  {score:.3f}  {data.texts[item]}")
         print()
 

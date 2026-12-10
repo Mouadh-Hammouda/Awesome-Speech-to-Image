@@ -90,7 +90,7 @@ def plot_run(folder):
 
 
 def plot_confusion(matrix, class_names, output_file, title):
-    # matrix from training.metrics.class_confusion: rows are the class of the query's image, columns the classes of its top-10 results (%).
+    # matrix from training.evaluation.Search.confusion: rows are the class of the query's image, columns the classes of its top-10 results (%).
     figure = Figure(figsize=(8.5, 7.5))
     axis = figure.subplots()
     image = axis.imshow(matrix.numpy(), cmap="Blues", vmin=0, vmax=100)
