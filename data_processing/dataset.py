@@ -7,11 +7,9 @@ import numpy as np
 import torch
 
 from common import CACHE_SIZE, CLASSES, DATA_DIR, FEATURES_DIR, RAW_DIR, audio_files, caption_file
-from data_processing.audio_data import pad
 from data_processing.caption_data import image_classes
+from data_processing.modality import MODALITIES
 
-# Audio and text come one per metadata row (a recording and the caption it is a reading of); images one per image.
-ROW_MODALITIES = ("audio", "text")
 DATA_STEPS = "run the data steps in README.md first"
 
 
@@ -64,11 +62,11 @@ class Split:
         return list(CLASSES)[index] if index < len(CLASSES) else None
 
     def count(self, modality):
-        return len(self.caption_images) if modality in ROW_MODALITIES else len(self.image_ids)
+        return len(self.caption_images) if MODALITIES[modality].per_row else len(self.image_ids)
 
     def image_of(self, modality):
         # The image index of every input of a modality.
-        return self.caption_images if modality in ROW_MODALITIES else torch.arange(len(self.image_ids))
+        return self.caption_images if MODALITIES[modality].per_row else torch.arange(len(self.image_ids))
 
     @cached_property
     def captions(self):
@@ -111,9 +109,5 @@ class Split:
         return offsets[cached + 1] - offsets[cached]
 
     def inputs(self, modality, indices):
-        # The raw model inputs of some rows (audio, text) or images: uint8 images, caption vectors, or padded (mels, lengths).
-        if modality == "image":
-            return self.load_images(indices)
-        if modality == "text":
-            return self.captions[indices]
-        return pad(self.clips(indices))
+        # The raw model inputs of some rows or images: uint8 images, caption vectors, or padded (mels, lengths).
+        return MODALITIES[modality].load(self, indices)

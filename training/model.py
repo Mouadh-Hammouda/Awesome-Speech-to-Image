@@ -6,11 +6,10 @@ from pathlib import Path
 
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
 from common import get_device
-from data_processing.augment import resize
+from data_processing.modality import MODALITIES
 from models.encoders import build_encoder
 from training.losses import LearnableTemperature
 
@@ -49,8 +48,9 @@ class Model(nn.Module):
         self.temperatures = nn.ModuleDict({pair_name(pair): LearnableTemperature(pair.temperature) for pair in setup.pairs if pair.learn_temperature})
         for modality in self.frozen():
             self.encoders[modality].requires_grad_(False)
-        if "image" in self.encoders and device.type == "cuda":
-            self.encoders["image"].to(memory_format=torch.channels_last)
+        for modality in self.encoders:
+            if MODALITIES[modality].channels_last and device.type == "cuda":
+                self.encoders[modality].to(memory_format=torch.channels_last)
         self.ema = None
         # The file each encoder was loaded from, for caches of its embeddings.
         self.sources = {}
@@ -91,30 +91,21 @@ class Model(nn.Module):
         return self.encoders[modality]
 
     def embed(self, modality, inputs, training=False):
-        # Unit vectors of raw inputs from data_processing.dataset.Split.inputs. Images are augmented in training;
-        # otherwise they are resized and embedded together with their mirror image.
-        spec = self.setup.encoders[modality]
-        inputs = tuple(value.to(device) for value in inputs) if isinstance(inputs, tuple) else inputs.to(device)
+        # Unit vectors of raw inputs from data_processing.dataset.Split.inputs, augmented in training when the encoder has an augment.
+        spec, kind = self.setup.encoders[modality], MODALITIES[modality]
+        inputs = kind.to(inputs, device)
         encoder = self.encoders[modality] if training else self.evaluated(modality)
-        if training and spec.augment is not None:
-            inputs = spec.augment(inputs)
-        elif modality == "image":
-            inputs = resize(inputs)
+        inputs = spec.augment(inputs) if training and spec.augment is not None else kind.prepare(inputs)
         with autocast(spec.precision):
-            if modality == "audio":
-                return encoder(*inputs).float()
-            if modality == "image" and not training:
-                return F.normalize(encoder(inputs).float() + encoder(inputs.flip(-1)).float(), dim=-1)
-            return encoder(inputs).float()
+            return kind.encode(encoder, inputs, training)
 
     @torch.no_grad()
     def embed_all(self, modality, data, indices=None):
-        # Every input of a modality in a Split, or those at indices; clips are batched by length so little padding is processed.
+        # Every input of a modality in a Split, or those at indices, embedded in the modality's eval order and returned in the order of indices.
         was_training = self.training
         self.eval()
         indices = torch.arange(data.count(modality)) if indices is None else indices
-        # Clips are embedded shortest first, then put back in the order of indices.
-        order = torch.from_numpy(data.clip_lengths(indices)).argsort() if modality == "audio" else torch.arange(len(indices))
+        order = MODALITIES[modality].eval_order(data, indices)
         embeddings = torch.cat([self.embed(modality, data.inputs(modality, indices[batch])) for batch in order.split(EVAL_BATCH_SIZE)])
         embeddings = torch.empty_like(embeddings).index_copy_(0, order.to(device), embeddings)
         self.train(was_training)
