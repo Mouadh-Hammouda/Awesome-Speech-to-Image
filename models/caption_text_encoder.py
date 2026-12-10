@@ -23,7 +23,8 @@ def project(embeddings, directions):
 
 class CaptionVectors(nn.Module):
     # The "text" encoder of a training setup: the caption space is frozen BGE-M3, so its inputs are the
-    # stored caption vectors from data_processing/, already unit length. Typed captions go through CaptionTextEncoder.
+    # stored caption vectors from data_processing/, already unit length. Typed captions are made into such vectors by
+    # CaptionTextEncoder, through the Text adapter in data_processing/modality.py.
     def forward(self, vectors):
         return vectors.float()
 
@@ -31,8 +32,8 @@ class CaptionVectors(nn.Module):
         return {"name": f"frozen BGE-M3, centred, PCA to {EMBEDDING_SIZE}-d", "output": EMBEDDING_SIZE, "parameters": 0}
 
 
-class CaptionTextEncoder:
-    # Frozen BGE-M3 caption encoder.
+class BgeM3:
+    # Frozen BGE-M3: captions -> unit-length vectors on the CPU.
     def __init__(self, device):
         self.device = device
         dtype = torch.float16 if device.type == "cuda" else torch.float32
@@ -40,10 +41,20 @@ class CaptionTextEncoder:
         self.model = AutoModel.from_pretrained(TEXT_MODEL, dtype=dtype).to(device).eval()
 
     @torch.no_grad()
-    def encode(self, captions):
-        # Unit-length vectors straight from the model. The stored captions are in capitals, which the model reads worse than sentences.
+    def __call__(self, captions):
+        # The stored captions are in capitals, which the model reads worse than sentences.
         tokens = self.tokenizer([caption.capitalize() for caption in captions], padding=True, truncation=True, max_length=MAX_TOKENS, return_tensors="pt").to(self.device)
         return F.normalize(self.model(**tokens).last_hidden_state[:, 0].float(), dim=-1).cpu()
+
+
+class CaptionTextEncoder:
+    # Captions -> the caption vectors of training and search. bge_m3 stands in for BgeM3, e.g. in tests.
+    def __init__(self, device, bge_m3=None):
+        self.bge_m3 = bge_m3 if bge_m3 is not None else BgeM3(device)
+
+    def encode(self, captions):
+        # Unit-length vectors straight from the model.
+        return self.bge_m3(captions)
 
     def embed(self, captions):
         # The vectors used for training and search: encoded, centred with the saved train mean, then reduced with the saved PCA.

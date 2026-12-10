@@ -100,6 +100,15 @@ class Model(nn.Module):
             return kind.encode(encoder, inputs, training)
 
     @torch.no_grad()
+    def embed_query(self, modality, query):
+        # The unit vector of one live query: a mono waveform at SAMPLE_RATE for "audio", a typed caption for "text".
+        was_training = self.training
+        self.eval()
+        embedding = self.embed(modality, MODALITIES[modality].query(query))[0]
+        self.train(was_training)
+        return embedding
+
+    @torch.no_grad()
     def embed_all(self, modality, data, indices=None):
         # Every input of a modality in a Split, or those at indices, embedded in the modality's eval order and returned in the order of indices.
         was_training = self.training

@@ -10,7 +10,7 @@ from matplotlib.widgets import RadioButtons
 from common import MAX_FRAMES, HOP_LENGTH, SAMPLE_RATE
 from retrieval.image_index import ImageIndex
 from retrieval.result_grid import make_window, show_results
-from retrieval.speech_retrieval import Recorder, embed_speech, trim_silence
+from retrieval.speech_retrieval import Recorder, trim_silence
 from training.run import load_trained
 
 # The training setup whose model to search with: any with an audio and an image encoder, e.g. speech_to_image_tuned.
@@ -74,7 +74,7 @@ def main():
         set_status("Searching...")
 
         def finish():
-            last_speech[0] = embed_speech(model, audio)
+            last_speech[0] = model.embed_query("audio", audio)
             search()
             cropped = f" (only the first {MAX_FRAMES * HOP_LENGTH / SAMPLE_RATE:.0f} s is used)" if seconds > MAX_FRAMES * HOP_LENGTH / SAMPLE_RATE else ""
             set_status(f"{split_buttons.value_selected}: best matches for {seconds:.1f} s of speech{cropped}")
