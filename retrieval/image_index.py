@@ -2,11 +2,9 @@
 
 import torch
 
-from data_processing.dataset import Split
-
 
 class ImageIndex:
-    # A split is embedded (or read from the run's embeddings cache) the first time it is searched or loaded.
+    # A split is embedded (or read from the model's embeddings cache) the first time it is searched or loaded.
     def __init__(self, model):
         self.model = model
         self.splits = {}
@@ -18,8 +16,7 @@ class ImageIndex:
     def load(self, split):
         # The Split of the images the model was trained on (all of them for None), and their unit embeddings.
         if split not in self.splits:
-            data = Split(split, self.model.class_names)
-            self.splits[split] = data, self.model.run.embeddings(self.model, "image", split, lambda: self.model.embed_all("image", data))
+            self.splits[split] = self.model.embedded(split, "image")
         return self.splits[split]
 
     @torch.no_grad()

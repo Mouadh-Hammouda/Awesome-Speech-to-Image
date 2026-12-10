@@ -9,7 +9,6 @@ import numpy as np
 import torch
 import matplotlib.pyplot as plt
 from common import CLASSES
-from data_processing.dataset import Split
 from training.run import load_trained
 from tools.image.semantic_map import METHOD, NEIGHBOURS, centred, close_on_ctrl_c, draw_map, place_near, project, show_on_hover
 
@@ -23,7 +22,8 @@ MAP_CLASSES = ("CAT", "DOG", "PIZZA", "PLANE", "CAR")
 def main():
     # Text captions and spoken captions of a few classes in one map; hovering shows the sentence.
     class_names = list(MAP_CLASSES or CLASSES)
-    data, model = Split(SPLIT), load_trained(MODEL_SETUP)
+    model = load_trained(MODEL_SETUP)
+    data, output_file = model.split(SPLIT), model.output_file("audio", f"{SPLIT}_semantic_map.png")
     names = [data.main_class_name(image) for image in data.caption_images.tolist()]
     rows = [row for row, name in enumerate(names) if name in class_names]
 
@@ -38,9 +38,8 @@ def main():
     handles = draw_map(axis, caption_positions, colours_of, positions, colours_of, class_names, "clips")
     axis.set_title(f"{SPLIT}: x = text caption, o = spoken caption embedded by the audio CNN", fontsize=12)
     figure.legend(handles=handles, loc="lower center", ncol=4, fontsize=9, frameon=False)
-    figure.suptitle(f"each o sits among the {NEIGHBOURS} captions shown here that are closest to it\n({model.sources['audio']})", fontsize=9, color="grey")
+    figure.suptitle(f"each o sits among the {NEIGHBOURS} captions shown here that are closest to it\n({output_file.parent})", fontsize=9, color="grey")
     figure.tight_layout(rect=(0, 0.07, 1, 0.98))
-    output_file = model.sources["audio"].with_name(f"{SPLIT}_semantic_map.png")
     figure.savefig(output_file, dpi=150)
     print(f"wrote {output_file}")
 

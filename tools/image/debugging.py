@@ -16,7 +16,6 @@ from sklearn.metrics import ConfusionMatrixDisplay
 from data_processing.caption_data import class_votes
 from data_processing.dataset import Split
 from models.caption_text_encoder import CaptionTextEncoder
-from retrieval.caption_retrieval import embed_split
 from training.model import device
 from training.run import load_trained
 from common import CLASSES
@@ -40,9 +39,7 @@ def class_embeddings(text_encoder):
 
 @torch.no_grad()
 def main():
-    model = load_trained(MODEL_SETUP)
-    data = Split(SPLIT, model.class_names)
-    _, image_embeddings = embed_split(model, SPLIT)
+    data, image_embeddings = load_trained(MODEL_SETUP).embedded(SPLIT, "image")
     image_files, labels = data.image_files, data.image_main_classes
 
     probabilities = (image_embeddings.to(device) @ class_embeddings(CaptionTextEncoder(device)).to(device).T / TEMPERATURE).softmax(dim=1).cpu()

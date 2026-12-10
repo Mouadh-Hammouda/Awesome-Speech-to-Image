@@ -1,12 +1,9 @@
 """Ranking and lazy loading of retrieval.image_index.ImageIndex, on made-up splits and embeddings."""
 
-from types import SimpleNamespace
-
 import pytest
 import torch
 import torch.nn.functional as F
 
-from retrieval import image_index
 from retrieval.image_index import ImageIndex
 
 EMBEDDINGS = {
@@ -16,27 +13,19 @@ EMBEDDINGS = {
 
 
 class FakeSplit:
-    def __init__(self, split, class_names=None):
+    def __init__(self, split):
         self.split = split
         self.image_files = [f"{split}/{image}.jpg" for image in range(len(EMBEDDINGS[split]))]
 
 
 class FakeModel:
-    # Counts how often each split is embedded; the run's cache always embeds, as on a first search.
-    class_names = None
-
+    # Counts how often each split is asked for, as on a first search with nothing cached.
     def __init__(self):
-        self.embedded = []
-        self.run = SimpleNamespace(embeddings=lambda model, modality, split, embed: embed())
+        self.asked = []
 
-    def embed_all(self, modality, data):
-        self.embedded.append(data.split)
-        return EMBEDDINGS[data.split]
-
-
-@pytest.fixture(autouse=True)
-def fake_split(monkeypatch):
-    monkeypatch.setattr(image_index, "Split", FakeSplit)
+    def embedded(self, split, modality):
+        self.asked.append((split, modality))
+        return FakeSplit(split), EMBEDDINGS[split]
 
 
 def files(data, images):
@@ -64,5 +53,5 @@ def test_each_split_is_embedded_once():
     for _ in range(3):
         index.search(torch.tensor([1.0, 0.0]), "val", 2)
         index.search(torch.tensor([1.0, 0.0]), "train", 2)
-    assert model.embedded == ["val", "train"]
+    assert model.asked == [("val", "image"), ("train", "image")]
     assert index.loaded("train")
