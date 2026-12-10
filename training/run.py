@@ -1,4 +1,5 @@
-"""The results folder of one run of a setup: its weights, checkpoint, config and metrics log, and how a model is loaded from them."""
+"""The results folder of one run of a setup: its weights, checkpoint, config and metrics log, how a model is loaded from them,
+and how its metrics and best result are read back as values."""
 
 import csv
 import dataclasses
@@ -7,6 +8,7 @@ from pathlib import Path
 
 import torch
 
+from training.evaluation import search_name
 from training.model import Model, device, load_setup
 
 RESULTS_DIR = Path("results")
@@ -41,6 +43,83 @@ def encoder_weights(checkpoint, modality, file):
 
 def has_weights(encoder):
     return any(True for _ in encoder.parameters())
+
+
+def column(split, search, metric):
+    # The training_metrics.csv column of one metric, e.g. "val audio->image R@1"; search names hold no spaces, metric names may.
+    return f"{split} {search} {metric}"
+
+
+def parse_column(key):
+    # (split, search, metric) of a column made by column, None for any other column.
+    parts = key.split(" ", 2)
+    return tuple(parts) if len(parts) == 3 and parts[0] in ("val", "train") else None
+
+
+@dataclasses.dataclass
+class History:
+    # Every logged epoch, one list per value; results is {split: {search: {metric: [values]}}}, val searches in the setup's order.
+    epochs: list
+    seconds: list
+    lr: list
+    loss: list
+    temperatures: dict
+    results: dict
+
+    def searches(self):
+        # The val searches, the first being the one that selects the best model.
+        return list(self.results.get("val", {}))
+
+
+@dataclasses.dataclass
+class Best:
+    # The best epoch so far, the search that selected it, that search's metrics, and the metrics of every search.
+    epoch: int
+    search: str
+    metrics: dict
+    results: dict
+
+
+class Results:
+    # A results folder read back as values; Run writes it. Reads any folder, e.g. one of runs(...), without its setup.
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.config_file = self.folder / "run_config.json"
+        self.metrics_file = self.folder / "training_metrics.csv"
+
+    def config(self):
+        return json.loads(self.config_file.read_text()) if self.config_file.exists() else {}
+
+    def setup_name(self):
+        return self.config().get("setup")
+
+    def history(self):
+        # None when no epoch has been logged yet.
+        if not self.metrics_file.exists():
+            return None
+        with open(self.metrics_file, newline="") as file:
+            rows = list(csv.DictReader(file))
+        if not rows:
+            return None
+        values = {key: [float(row[key]) if row[key] else float("nan") for row in rows] for key in rows[0]}
+        history = History([int(epoch) for epoch in values["epoch"]], values.get("seconds", []), values.get("lr", []), values.get("loss", []), {}, {})
+        for key, series in values.items():
+            if key.startswith("temperature "):
+                history.temperatures[key.removeprefix("temperature ")] = series
+            elif parse_column(key):
+                split, search, metric = parse_column(key)
+                history.results.setdefault(split, {}).setdefault(search, {})[metric] = series
+        return history
+
+    def best(self):
+        # None while the run has no best epoch yet.
+        config = self.config()
+        best = dict(config.get("best val") or {})
+        if not best:
+            return None
+        epoch = best.pop("epoch")
+        search = search_name(config["evaluate"][0]) if config.get("evaluate") else next(iter(best))
+        return Best(epoch, search, best.get(search, {}), best)
 
 
 def runs(file_name):
@@ -97,6 +176,10 @@ class Run:
         model.name, model.class_names, model.run = self.name, self.classes, self
         return model.eval()
 
+    def results(self):
+        # This run's folder, read back as values.
+        return Results(self.folder)
+
     def write_config(self, model, best=None):
         # What the run was, its encoders, and its best val result so far.
         architectures = {modality: encoder.architecture() if hasattr(encoder, "architecture") else {"parameters": sum(p.numel() for p in encoder.parameters())} for modality, encoder in model.encoders.items()}
@@ -137,8 +220,11 @@ class Run:
         scaler.load_state_dict(checkpoint["scaler"])
         return checkpoint["epoch"] + 1, tuple(checkpoint["best_score"]), checkpoint["best_epoch"]
 
-    def log(self, row):
-        # Appends one epoch to training_metrics.csv.
+    def log(self, epoch, seconds, lr, loss, temperatures, val, train=None):
+        # Appends one epoch to training_metrics.csv; temperatures is {pair: value}, val and train are {search: {metric: value}}.
+        row = {"epoch": epoch, "seconds": seconds, "lr": lr, "loss": loss, **{f"temperature {pair}": value for pair, value in temperatures.items()}}
+        for split, split_results in (("val", val), ("train", train or {})):
+            row.update({column(split, search, metric): value for search, metrics in split_results.items() for metric, value in metrics.items()})
         is_new = not self.metrics_file.exists()
         with open(self.ready(self.metrics_file), "a", newline="") as file:
             writer = csv.DictWriter(file, fieldnames=list(row))
