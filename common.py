@@ -50,17 +50,6 @@ NOT_CLASS_PHRASES = re.compile(
 )
 
 
-def class_suffix(class_names=None):
-    return "all" if class_names is None else "_".join(sorted(name.lower() for name in class_names))
-
-
-def model_file(results_dir, class_names=None):
-    # A model trained on only some classes gets its own folder, e.g. cat_dog/, so it never overwrites another.
-    if class_names is None:
-        return results_dir / "model.pt"
-    return results_dir / class_suffix(class_names) / "model.pt"
-
-
 def caption_file(split):
     # The size is in the name, so these never mix with the full BGE-M3 vectors in {split}_text.npy.
     return FEATURES_DIR / f"{split}_text_{EMBEDDING_SIZE}.npy"

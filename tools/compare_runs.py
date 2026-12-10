@@ -8,12 +8,12 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-RESULTS_DIR = Path("results")
+from training.run import RESULTS_DIR, runs
 
 
 def read_configs():
     # Every run with a run_config.json, by folder; a run still in its first epoch has no "best val" yet.
-    return [(file.parent, json.loads(file.read_text())) for file in sorted(RESULTS_DIR.rglob("run_config.json")) if "archive" not in file.parts]
+    return [(folder, json.loads((folder / "run_config.json").read_text())) for folder in runs("run_config.json")]
 
 
 def encoders(config):

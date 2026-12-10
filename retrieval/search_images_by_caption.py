@@ -11,7 +11,8 @@ from matplotlib.widgets import RadioButtons, TextBox
 from models.caption_text_encoder import CaptionTextEncoder
 from retrieval.caption_retrieval import embed_split
 from retrieval.result_grid import image_captions, make_window, set_status, show_results
-from training.model import device, load_trained
+from training.model import device
+from training.run import load_trained
 
 # The training setup whose image encoder to search with: any with an image encoder, e.g. image_resnet or speech_to_image.
 MODEL_SETUP = "image_to_caption"

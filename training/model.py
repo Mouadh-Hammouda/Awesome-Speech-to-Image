@@ -1,4 +1,4 @@
-"""A setup's encoders together, as built for training, and as loaded back from a trained model.pt."""
+"""A setup's encoders together, as built for training and search; training/run.py loads their weights."""
 
 import contextlib
 import importlib
@@ -9,7 +9,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
-from common import get_device, model_file
+from common import get_device
 from data_processing.augment import resize
 from models.encoders import build_encoder
 from training.losses import LearnableTemperature
@@ -32,16 +32,6 @@ def load_setup(name):
 
 def pair_name(pair):
     return f"{pair.first}-{pair.second}"
-
-
-def encoder_weights(checkpoint, modality, file):
-    key = f"{modality}_encoder"
-    if key in checkpoint:
-        return checkpoint[key]
-    # Saved by the earlier one-script-per-model training: a single encoder, as "model".
-    if "model" in checkpoint:
-        return checkpoint["model"]
-    raise SystemExit(f"{file} holds no {modality} encoder")
 
 
 def autocast(precision):
@@ -136,28 +126,3 @@ class Model(nn.Module):
         state["temperatures"] = self.temperatures.state_dict()
         return state
 
-
-def load_trained(setup_name, class_names=None):
-    # The model a setup trained, ready for search. class_names picks a run on only some classes, e.g. ("CAT", "DOG").
-    # A setup that trains nothing (e.g. speech_to_image) needs no model.pt: its encoders come from where they start.
-    setup = load_setup(setup_name)
-    model = Model(setup)
-    trained_file = model_file(setup.output, class_names)
-    if not trained_file.exists() and model.trained():
-        raise SystemExit(f"{trained_file} does not exist: train it with python3 train.py {setup_name}" + (f" --classes {' '.join(class_names)}" if class_names else ""))
-    checkpoint = torch.load(trained_file, map_location=device) if trained_file.exists() else {}
-    for modality, spec in setup.encoders.items():
-        if not any(True for _ in model.encoders[modality].parameters()):
-            continue
-        if f"{modality}_encoder" in checkpoint or (modality in model.trained() and "model" in checkpoint):
-            source = trained_file
-            weights = encoder_weights(checkpoint, modality, trained_file)
-        elif spec.start is not None:
-            source = spec.start
-            weights = encoder_weights(torch.load(spec.start, map_location=device), modality, spec.start)
-        else:
-            raise SystemExit(f"setup {setup_name} has no weights for its {modality} encoder")
-        model.encoders[modality].load_state_dict(weights)
-        model.sources[modality] = source
-    model.name, model.class_names = setup_name, class_names
-    return model.eval()

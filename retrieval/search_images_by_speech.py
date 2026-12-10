@@ -11,7 +11,7 @@ from common import MAX_FRAMES, HOP_LENGTH, SAMPLE_RATE
 from retrieval.caption_retrieval import embed_split
 from retrieval.result_grid import image_captions, make_window, show_results
 from retrieval.speech_retrieval import Recorder, embed_speech, trim_silence
-from training.model import load_trained
+from training.run import load_trained
 
 # The training setup whose model to search with: any with an audio and an image encoder, e.g. speech_to_image_tuned.
 MODEL_SETUP = "speech_to_image"

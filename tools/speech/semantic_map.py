@@ -10,7 +10,7 @@ import torch
 import matplotlib.pyplot as plt
 from common import CLASSES
 from data_processing.dataset import Split
-from training.model import load_trained
+from training.run import load_trained
 from tools.image.semantic_map import METHOD, NEIGHBOURS, centred, close_on_ctrl_c, draw_map, place_near, project, show_on_hover
 
 SPLIT = "val"
