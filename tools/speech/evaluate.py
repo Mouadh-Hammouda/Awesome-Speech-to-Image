@@ -9,7 +9,8 @@ import torch
 from common import CLASSES
 from data_processing.dataset import Split
 from tools.plots import plot_confusion
-from training.model import device, load_trained
+from training.model import device
+from training.run import load_trained
 from training.metrics import NOT_AVERAGED, PRECISION_K, RECALL_KS, class_confusion, class_precision, ranking_metrics, recall
 
 SPLIT = "val"

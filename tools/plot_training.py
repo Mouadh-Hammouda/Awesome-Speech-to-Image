@@ -9,14 +9,13 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.plots import plot_run, plot_runs
-
-RESULTS_DIR = Path("results")
+from training.run import RESULTS_DIR, runs
 
 
 def run_folders(names):
     # A name is a setup (results/<name>) or a folder; none means every folder with a training_metrics.csv.
     if not names:
-        return sorted(file.parent for file in RESULTS_DIR.rglob("training_metrics.csv") if "archive" not in file.parts)
+        return runs("training_metrics.csv")
     return [Path(name) if Path(name).is_dir() else RESULTS_DIR / name for name in names]
 
 

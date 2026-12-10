@@ -17,7 +17,8 @@ from sklearn.metrics import ConfusionMatrixDisplay
 from data_processing.caption_data import class_votes, main_class
 from models.caption_text_encoder import CaptionTextEncoder
 from retrieval.caption_retrieval import embed_split
-from training.model import device, load_trained
+from training.model import device
+from training.run import load_trained
 from common import CLASSES, DATA_DIR, caption_file
 
 SPLIT = "val"

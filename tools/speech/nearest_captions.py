@@ -7,7 +7,8 @@ if __package__ in (None, ""):
 
 import torch
 from data_processing.dataset import Split
-from training.model import device, load_trained
+from training.model import device
+from training.run import load_trained
 
 SPLIT = "val"
 # The training setup whose audio encoder to look at, e.g. speech_to_image_tuned.

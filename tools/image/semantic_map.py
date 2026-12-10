@@ -21,7 +21,7 @@ from PIL import Image
 from common import CLASSES, DATA_DIR, caption_file
 from data_processing.caption_data import main_class
 from retrieval.caption_retrieval import embed_split
-from training.model import load_trained
+from training.run import load_trained
 
 SPLIT = "val"
 # The training setup whose image encoder to map, e.g. image_resnet.
