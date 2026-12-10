@@ -8,8 +8,11 @@ if __package__ in (None, ""):
 
 import numpy as np
 import torch
-from common import EMBEDDING_SIZE, FEATURES_DIR, SPLITS, caption_file
+from common import EMBEDDING_SIZE, SPLITS
+from data_processing.layout import CAPTIONS, Layout, require
 from models.caption_text_encoder import PCA_FILE, project
+
+LAYOUT = Layout()
 
 
 def principal_directions(vectors, size):
@@ -21,10 +24,8 @@ def principal_directions(vectors, size):
 
 
 def main():
-    full_files = {split: FEATURES_DIR / f"{split}_text.npy" for split in SPLITS}
-    for file in full_files.values():
-        if not file.exists():
-            raise SystemExit(f"{file} is missing: run python3 data_processing/extract_caption_features.py first.")
+    full_files = {split: LAYOUT.full_captions(split) for split in SPLITS}
+    require(CAPTIONS, *full_files.values())
     captions = {split: torch.from_numpy(np.load(file)).float() for split, file in full_files.items()}
 
     directions = principal_directions(captions["train"], EMBEDDING_SIZE)
@@ -34,8 +35,8 @@ def main():
     for split, vectors in captions.items():
         kept = (vectors @ directions).square().sum() / vectors.square().sum()
         reduced = project(vectors, directions)
-        np.save(caption_file(split), reduced.numpy())
-        print(f"  {split:<5}{len(reduced):>10,}{100 * kept.item():>14.1f}%  {caption_file(split)}")
+        np.save(LAYOUT.captions(split), reduced.numpy())
+        print(f"  {split:<5}{len(reduced):>10,}{100 * kept.item():>14.1f}%  {LAYOUT.captions(split)}")
 
 
 if __name__ == "__main__":

@@ -50,16 +50,6 @@ NOT_CLASS_PHRASES = re.compile(
 )
 
 
-def caption_file(split):
-    # The size is in the name, so these never mix with the full BGE-M3 vectors in {split}_text.npy.
-    return FEATURES_DIR / f"{split}_text_{EMBEDDING_SIZE}.npy"
-
-
-def audio_files(split):
-    # All frames of a split's clips end to end in one array, and where each clip starts in it.
-    return FEATURES_DIR / f"{split}_audio_mels.npy", FEATURES_DIR / f"{split}_audio_offsets.npy"
-
-
 def get_device():
     if torch.cuda.is_available():
         return torch.device("cuda")

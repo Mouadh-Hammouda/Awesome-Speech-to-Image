@@ -10,14 +10,17 @@ if __package__ in (None, ""):
 
 import numpy as np
 import torch
-from common import DATA_DIR, FEATURES_DIR, SPLITS, get_device, print_progress
+from common import SPLITS, get_device, print_progress
+from data_processing.layout import METADATA, Layout, require
 from models.caption_text_encoder import MEAN_FILE, CaptionTextEncoder, centre
 
 BATCH_SIZE = 256
+LAYOUT = Layout()
 
 
 def read_captions(split):
-    with open(DATA_DIR / f"{split}_meta.csv", newline="") as file:
+    require(METADATA, LAYOUT.metadata(split))
+    with open(LAYOUT.metadata(split), newline="") as file:
         return [row["caption"] for row in csv.DictReader(file)]
 
 
@@ -33,15 +36,15 @@ def encode(text_encoder, captions, split):
 
 def main():
     text_encoder = CaptionTextEncoder(get_device())
-    FEATURES_DIR.mkdir(parents=True, exist_ok=True)
+    LAYOUT.features.mkdir(parents=True, exist_ok=True)
     embeddings = {split: encode(text_encoder, read_captions(split), split) for split in SPLITS}
 
     # Centred with the train mean, which search and any later stage must reuse: it is saved next to the vectors.
     mean = embeddings["train"].mean(dim=0)
     np.save(MEAN_FILE, mean.numpy())
     for split in SPLITS:
-        np.save(FEATURES_DIR / f"{split}_text.npy", centre(embeddings[split], mean).numpy().astype(np.float32))
-        print(f"{split}: {tuple(embeddings[split].shape)} saved to {FEATURES_DIR / f'{split}_text.npy'}")
+        np.save(LAYOUT.full_captions(split), centre(embeddings[split], mean).numpy().astype(np.float32))
+        print(f"{split}: {tuple(embeddings[split].shape)} saved to {LAYOUT.full_captions(split)}")
 
 
 if __name__ == "__main__":
