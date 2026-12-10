@@ -91,6 +91,7 @@ data_processing/
     cache_audio.py                     Spectrogram cache
     extract_caption_features.py        Caption vectors
     reduce_caption_features.py         PCA to 256-d
+    layout.py                          The name of every prepared data file, under one data root
     dataset.py                         One split: images, caption vectors, and spoken captions, loaded when first used
     caption_data.py                    Classes of an image, from its captions
     audio_data.py                      Log-mel extraction, padding, and speech augmentation
@@ -99,18 +100,19 @@ training/
     setup.py                           Encoder, Pair, and Setup: the pieces a setup is made of
     setups/                            One file per trained model
     model.py                           A setup's encoders together; loads trained models back
+    batches.py                         An epoch's batches, and which inputs are each other's own
     trainer.py                         Training loop, model selection, logging, checkpoint resume
     losses.py                          Contrastive loss and learnable temperature
     evaluation.py                      Search metrics, for training and the tools: own targets, recall, class precision
     console.py                         Progress bar of training
+    plots.py                           Training curves and confusion matrix plots
 retrieval/
-    caption_retrieval.py               Image embeddings of a split, cached
+    image_index.py                     Images of a split as a trained encoder sees them, ranked against a query
     speech_retrieval.py                Live speech from the microphone
     search_images_by_caption.py        Caption search interface
     search_images_by_speech.py         Hold-to-talk speech search interface
     result_grid.py                     Result grid of the search windows
 tools/
-    plots.py                           Training curves and confusion matrix plots
     plot_training.py                   Curves of one or more runs
     compare_runs.py                    Table of every run
     image/                             Diagnostics, semantic map, layer features

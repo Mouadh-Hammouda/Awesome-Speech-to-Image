@@ -6,10 +6,8 @@ from pathlib import Path
 
 import torch
 
+# The default root of the prepared data; see data_processing/layout.py.
 DATA_DIR = Path("data")
-RAW_DIR = Path("data/raw")
-# Prepared data from data_processing/.
-FEATURES_DIR = DATA_DIR / "features"
 SPLITS = ["train", "val"]
 
 # Larger than the CNN input, so random crops keep detail.

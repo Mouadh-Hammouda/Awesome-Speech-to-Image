@@ -5,7 +5,7 @@ import torch.nn.functional as F
 from transformers import AutoModel, AutoTokenizer
 
 from common import EMBEDDING_SIZE, TEXT_MODEL
-from data_processing.layout import Layout
+from data_processing.layout import CAPTIONS, REDUCED_CAPTIONS, Layout, require
 
 MAX_TOKENS = 128
 MEAN_FILE = Layout().caption_mean
@@ -59,9 +59,7 @@ class CaptionTextEncoder:
 
     def embed(self, captions):
         # The vectors used for training and search: encoded, centred with the saved train mean, then reduced with the saved PCA.
-        if not MEAN_FILE.exists():
-            raise SystemExit(f"{MEAN_FILE} is missing: run python3 data_processing/extract_caption_features.py first.")
-        if not PCA_FILE.exists():
-            raise SystemExit(f"{PCA_FILE} is missing: run python3 data_processing/reduce_caption_features.py first.")
+        require(CAPTIONS, MEAN_FILE)
+        require(REDUCED_CAPTIONS, PCA_FILE)
         centred = centre(self.encode(captions), torch.from_numpy(np.load(MEAN_FILE)))
         return project(centred, torch.from_numpy(np.load(PCA_FILE)))

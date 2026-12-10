@@ -7,7 +7,7 @@ if __package__ in (None, ""):
 
 import torch
 from common import CLASSES
-from tools.plots import plot_confusion
+from training.plots import plot_confusion
 from training.evaluation import NOT_AVERAGED, PRECISION_K, RECALL_KS, Search, embed
 from training.run import load_trained
 
