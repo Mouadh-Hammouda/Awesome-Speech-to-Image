@@ -135,10 +135,11 @@ def test_saved_frozen_encoder_wins_over_its_start(tmp_path):
 
 def test_log_appends_rows(tmp_path):
     run = Run(make_setup(tmp_path / "run"), "tiny")
-    run.log({"epoch": 1, "loss": 0.123456789})
-    run.log({"epoch": 2, "loss": 0.5})
+    run.log(1, 10.0, 0.001, 0.123456789, {}, {"text->image": {"R@1": 5.0}})
+    run.log(2, 10.0, 0.001, 0.5, {}, {"text->image": {"R@1": 6.0}})
     with open(run.metrics_file, newline="") as file:
-        assert list(csv.DictReader(file)) == [{"epoch": "1", "loss": "0.123457"}, {"epoch": "2", "loss": "0.5"}]
+        assert list(csv.DictReader(file)) == [{"epoch": "1", "seconds": "10.0", "lr": "0.001", "loss": "0.123457", "val text->image R@1": "5.0"},
+                                              {"epoch": "2", "seconds": "10.0", "lr": "0.001", "loss": "0.5", "val text->image R@1": "6.0"}]
 
 
 def test_embeddings_cache(tmp_path):

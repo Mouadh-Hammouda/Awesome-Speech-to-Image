@@ -8,11 +8,11 @@ import torch
 
 from data_processing.dataset import Split
 from data_processing.modality import MODALITIES
-from tools.plots import plot_confusion, plot_run
 from training.console import TrainingDisplay
 from training.losses import contrastive
 from training.evaluation import CLASS_NAMES, PRECISION_K, Search, describe, embed, evaluate, search_name
 from training.model import Model, device
+from training.plots import plot_confusion, plot_run
 from training.run import Run
 
 
@@ -156,14 +156,11 @@ def train(setup, name):
             results = evaluate(model, val_data)
             train_results = evaluate(model, train_data, setup.train_eval_images) if setup.train_eval_images else None
             seconds = time.monotonic() - epoch_start
-            temperatures = {f"temperature {pair}": temperature().item() for pair, temperature in model.temperatures.items()}
-            row = {"epoch": epoch, "seconds": seconds, "lr": learning_rate, "loss": train_loss, **temperatures}
-            for split, split_results in (("val", results), ("train", train_results or {})):
-                row.update({f"{split} {search} {metric}": value for search, metrics in split_results.items() for metric, value in metrics.items()})
-            run.log(row)
-            plot_run(run.folder)
+            temperatures = {pair: temperature().item() for pair, temperature in model.temperatures.items()}
+            run.log(epoch, seconds, learning_rate, train_loss, temperatures, results, train_results)
+            plot_run(run.results())
 
-            display.write(f"epoch {epoch}/{setup.epochs} | {seconds:.0f}s | lr {learning_rate:.2e} | loss {train_loss:.3f}" + "".join(f" | {key} {value:.4f}" for key, value in temperatures.items()))
+            display.write(f"epoch {epoch}/{setup.epochs} | {seconds:.0f}s | lr {learning_rate:.2e} | loss {train_loss:.3f}" + "".join(f" | temperature {pair} {value:.4f}" for pair, value in temperatures.items()))
             print_results(display, setup, results, train_results)
             score = selection_score(setup, results)
             if best_score is None or score > best_score:

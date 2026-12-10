@@ -8,8 +8,8 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools.plots import plot_run, plot_runs
-from training.run import RESULTS_DIR, runs
+from training.plots import plot_run, plot_runs
+from training.run import RESULTS_DIR, Results, runs
 
 
 def run_folders(names):
@@ -23,12 +23,12 @@ def main():
     folders = run_folders(sys.argv[1:])
     if not folders:
         raise SystemExit(f"No training_metrics.csv found under {RESULTS_DIR}")
-    for folder in folders:
-        plot_run(folder)
-        print(f"wrote {folder / 'training_curves.png'}")
-    if len(folders) > 1:
+    found = [Results(folder) for folder in folders]
+    for run in found:
+        print(f"wrote {plot_run(run)}")
+    if len(found) > 1:
         output_file = RESULTS_DIR / "training_comparison.png"
-        plot_runs(folders, output_file)
+        plot_runs(found, output_file)
         print(f"wrote {output_file}")
 
 
