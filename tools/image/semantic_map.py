@@ -1,6 +1,5 @@
 """Semantic map: text captions (x) and image embeddings (o) in one 2-D map, coloured by class."""
 
-import csv
 import signal
 import sys
 import textwrap
@@ -18,8 +17,8 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.offsetbox import AnnotationBbox, OffsetImage, TextArea, VPacker
 from PIL import Image
-from common import CLASSES, DATA_DIR, caption_file
-from data_processing.caption_data import main_class
+from common import CLASSES
+from data_processing.dataset import Split
 from retrieval.caption_retrieval import embed_split
 from training.model import load_trained
 
@@ -39,22 +38,6 @@ TOOLTIP_OFFSET = 160
 # Characters per line in the hover box.
 TEXT_WIDTH = 45
 HOVER_CAPTIONS = 3
-
-
-def read_captions(split):
-    # Each image's captions and their rows in the metadata (which are their rows in the caption vectors).
-    captions, rows = {}, {}
-    with open(DATA_DIR / f"{split}_meta.csv", newline="") as file:
-        for row_number, row in enumerate(csv.DictReader(file)):
-            captions.setdefault(row["image_id"], []).append(row["caption"])
-            rows.setdefault(row["image_id"], []).append(row_number)
-    return captions, rows
-
-
-def image_class(captions):
-    # The class name of the image if it has one clear class (the same rule as the training metrics), else None.
-    index = main_class(captions)
-    return None if index is None else list(CLASSES)[index]
 
 
 def centred(embeddings):
@@ -88,21 +71,18 @@ def main():
         raise SystemExit(f"MAP_CLASSES {unknown} are not in common.CLASSES ({', '.join(CLASSES)})")
 
     model = load_trained(MODEL_SETUP)
-    image_files, image_embeddings = embed_split(model, SPLIT)
-    captions_of, rows_of = read_captions(SPLIT)
+    data = Split(SPLIT, model.class_names)
+    _, image_embeddings = embed_split(model, SPLIT)
 
-    image_classes = [image_class(captions_of.get(image_file.stem, [])) for image_file in image_files]
+    image_classes = [data.main_class_name(image) for image in range(len(data.image_ids))]
     kept = [image for image, name in enumerate(image_classes) if name in class_names]
     if not kept:
         raise SystemExit(f"No {SPLIT} images have a clear class among {', '.join(class_names)}")
-    caption_texts, caption_images, caption_rows = [], [], []
-    for image in kept:
-        for caption, row in zip(captions_of[image_files[image].stem], rows_of[image_files[image].stem]):
-            caption_texts.append(caption.capitalize())
-            caption_images.append(image)
-            caption_rows.append(row)
+    caption_rows = [row for image in kept for row in data.image_rows[image]]
+    caption_images = data.caption_images[caption_rows].tolist()
+    caption_texts = [data.texts[row] for row in caption_rows]
 
-    caption_vectors = torch.from_numpy(np.load(caption_file(SPLIT), mmap_mode="r")[caption_rows]).float()
+    caption_vectors = data.captions[caption_rows]
     print(f"projecting {len(caption_texts):,} captions with {METHOD}...", flush=True)
     caption_positions = project(centred(caption_vectors))
     image_positions = place_near(image_embeddings[kept].cpu().float(), caption_vectors, caption_positions)
@@ -120,8 +100,8 @@ def main():
     print(f"wrote {output_file}")
 
     # One list of all points, o first, so there is a single hover box.
-    image_texts = ["\n".join(caption.capitalize() for caption in captions_of[image_files[image].stem][:HOVER_CAPTIONS]) for image in kept]
-    photos = [image_files[image] for image in kept + caption_images]
+    image_texts = ["\n".join(data.image_texts(image)[:HOVER_CAPTIONS]) for image in kept]
+    photos = [data.image_files[image] for image in kept + caption_images]
     show_on_hover(figure, axis, np.concatenate([image_positions, caption_positions]), image_texts + caption_texts, photos)
     wake_timer = close_on_ctrl_c(figure)
     plt.show()

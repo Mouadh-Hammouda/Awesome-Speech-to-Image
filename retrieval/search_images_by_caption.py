@@ -9,8 +9,9 @@ import torch
 import matplotlib.pyplot as plt
 from matplotlib.widgets import RadioButtons, TextBox
 from models.caption_text_encoder import CaptionTextEncoder
+from data_processing.dataset import Split
 from retrieval.caption_retrieval import embed_split
-from retrieval.result_grid import image_captions, make_window, set_status, show_results
+from retrieval.result_grid import make_window, set_status, show_results
 from training.model import device, load_trained
 
 # The training setup whose image encoder to search with: any with an image encoder, e.g. image_resnet or speech_to_image.
@@ -30,8 +31,8 @@ def find_matches(caption, text_encoder, image_embeddings):
 
 
 def load_split(model, split):
-    # Image files, image embeddings, and captions of a split.
-    return *embed_split(model, split), image_captions(split)
+    # A split of the images the model was trained on, and their embeddings.
+    return Split(split, model.class_names), embed_split(model, split)[1]
 
 
 def main():
@@ -52,9 +53,9 @@ def main():
         if not caption:
             return
         split = split_buttons.value_selected
-        image_files, image_embeddings, captions = embedded_splits[split]
+        data, image_embeddings = embedded_splits[split]
         top_images, top_scores = find_matches(caption, text_encoder, image_embeddings)
-        show_results(axes, [image_files[image] for image in top_images], top_scores, captions)
+        show_results(axes, data, top_images, top_scores)
         set_status(figure, f"{split}: {caption}")
 
     def change_split(split):

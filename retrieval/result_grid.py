@@ -1,22 +1,10 @@
-import csv
 import textwrap
 
 import matplotlib.pyplot as plt
 from PIL import Image, ImageOps
 
-from common import DATA_DIR
-
 GRID_ROWS, GRID_COLUMNS = 2, 5
 THUMBNAIL_SIZE = 256
-
-
-def image_captions(split):
-    # The first caption of every image of a split, keyed by image id, shown under the results.
-    captions = {}
-    with open(DATA_DIR / f"{split}_meta.csv", newline="") as file:
-        for row in csv.DictReader(file):
-            captions.setdefault(row["image_id"], row["caption"].capitalize())
-    return captions
 
 
 def make_window(title, prompt):
@@ -36,13 +24,14 @@ def clear(axes):
         axis.axis("off")
 
 
-def show_results(axes, image_files, scores, captions):
-    # Square thumbnails with rank and score above and one of the image's own captions below.
+def show_results(axes, data, images, scores):
+    # Square thumbnails of some images of a Split, with rank and score above and the image's first caption below.
     clear(axes)
-    for rank, (axis, image_file, score) in enumerate(zip(axes.flat, image_files, scores), start=1):
-        axis.imshow(ImageOps.fit(Image.open(image_file).convert("RGB"), (THUMBNAIL_SIZE, THUMBNAIL_SIZE)))
+    for rank, (axis, image, score) in enumerate(zip(axes.flat, images, scores), start=1):
+        axis.imshow(ImageOps.fit(Image.open(data.image_files[image]).convert("RGB"), (THUMBNAIL_SIZE, THUMBNAIL_SIZE)))
         axis.set_title(f"#{rank}   {score:.3f}", fontsize=10, fontweight="bold" if rank == 1 else "normal")
-        axis.text(0.5, -0.03, textwrap.fill(captions.get(image_file.stem, ""), 38), transform=axis.transAxes, ha="center", va="top", fontsize=7.5, color="dimgray")
+        texts = data.image_texts(image)
+        axis.text(0.5, -0.03, textwrap.fill(texts[0] if texts else "", 38), transform=axis.transAxes, ha="center", va="top", fontsize=7.5, color="dimgray")
 
 
 def set_status(figure, text):

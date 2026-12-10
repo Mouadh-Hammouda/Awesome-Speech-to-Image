@@ -1,4 +1,3 @@
-import csv
 import math
 import sys
 from pathlib import Path
@@ -14,11 +13,12 @@ import matplotlib.pyplot as plt
 from matplotlib.offsetbox import AnnotationBbox, OffsetImage
 from PIL import Image
 from sklearn.metrics import ConfusionMatrixDisplay
-from data_processing.caption_data import class_votes, main_class
+from data_processing.caption_data import class_votes
+from data_processing.dataset import Split
 from models.caption_text_encoder import CaptionTextEncoder
 from retrieval.caption_retrieval import embed_split
 from training.model import device, load_trained
-from common import CLASSES, DATA_DIR, caption_file
+from common import CLASSES
 
 SPLIT = "val"
 # The training setup whose image encoder to look at, e.g. image_resnet.
@@ -28,31 +28,21 @@ CLASS_NAMES = [*CLASSES, "OTHER"]
 HOVER_PIXELS = 6
 
 
-def read_captions(split):
-    with open(DATA_DIR / f"{split}_meta.csv", newline="") as file:
-        return [(row["image_id"], row["caption"]) for row in csv.DictReader(file)]
-
-
-def true_classes(image_files):
-    captions = {}
-    for image_id, caption in read_captions(SPLIT):
-        captions.setdefault(image_id, []).append(caption)
-    classes = [main_class(captions[image_file.stem]) for image_file in image_files]
-    return torch.tensor([len(CLASSES) if index is None else index for index in classes])
-
-
 def class_embeddings(text_encoder):
     named = text_encoder.embed(list(CLASSES))
     # OTHER has no caption of its own, so it is the mean vector of the train captions that mention no class.
-    other_rows = [row for row, (_, caption) in enumerate(read_captions("train")) if not any(class_votes([caption]))]
-    other = torch.from_numpy(np.load(caption_file("train"), mmap_mode="r")[other_rows])
+    train = Split("train")
+    other_rows = [row for row, text in enumerate(train.texts) if not any(class_votes([text]))]
+    other = train.captions[other_rows]
     return torch.cat([named, F.normalize(other.mean(dim=0), dim=0).unsqueeze(0)])
 
 
 @torch.no_grad()
 def main():
-    image_files, image_embeddings = embed_split(load_trained(MODEL_SETUP), SPLIT)
-    labels = true_classes(image_files)
+    model = load_trained(MODEL_SETUP)
+    data = Split(SPLIT, model.class_names)
+    _, image_embeddings = embed_split(model, SPLIT)
+    image_files, labels = data.image_files, data.image_main_classes
 
     probabilities = (image_embeddings.to(device) @ class_embeddings(CaptionTextEncoder(device)).to(device).T / TEMPERATURE).softmax(dim=1).cpu()
     plot_class_circle(image_files, probabilities, labels)
