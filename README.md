@@ -53,13 +53,19 @@ Each run of the caption encoder encodes train and validation captions from the C
 
 After each epoch, validation reports text-to-image Recall@1/5/10 and mean cosine similarity, cosine distance, and Manhattan distance. Each embedding metric compares matched pairs (each caption with its source image) and mismatched pairs (each caption with every other validation image). Higher cosine similarity and lower distances mean closer embeddings. Cosine distance is `1 - cosine_similarity`. Manhattan distance adds up the absolute differences between corresponding embedding coordinates. Training uses caption-to-image cross-entropy and Adam with a fixed learning rate of 0.001. The trainer saves the model with the highest validation Recall@10.
 
+Each new training run creates and prints a `results/training_<UTC timestamp>/` directory. That directory holds the best `model.pt` and the latest `checkpoint.pt`. Pass the printed path to `--resume` to continue a run with the same `TRAIN_CLASSES` setting.
+
+```shell
+python3 training/train_image_to_caption.py --resume results/training_2026-12-10_14-30-00-123456
+```
+
 The semantic map projects the val images and their captions into one 2-D plot (t-SNE or PCA), coloured by class, and saves it next to the model as `val_semantic_map.png`. Hovering a point shows its image and caption. The model, classes shown, projection method, and class-vote threshold are constants at the top of `tools/semantic_map.py`.
 
 To print the image CNN architecture, run `python3 models/image_cnn.py`.
 
 Caption classes are defined in `common.py`: `CAT`, `DOG`, `PIZZA`, `CAR`, `BUILDING`, `PLANE`, `COMPUTER` (PCs and laptops), and `PEOPLE`. Filtering matches whole caption words and keeps every caption of a matching image. Diagnostic labels use the first matching class in that order, with `OTHER` for unmatched images.
 
-Choose a training subset with `TRAIN_CLASSES` in `common.py`. Use `None` to train on all images. Search and diagnostic scripts use the same subset by default. The BGE-M3 CNN checkpoints live in `results/image_to_caption_bge_m3_fixed_lr/`.
+Choose a training subset with `TRAIN_CLASSES` in `common.py`. Use `None` to train on all images. Subset runs use paths such as `results/cat_dog/training_<UTC timestamp>/`. Search and diagnostics open the newest run with a `model.pt` for the configured subset, including runs saved under the previous directory layout.
 
 ## Code layout
 

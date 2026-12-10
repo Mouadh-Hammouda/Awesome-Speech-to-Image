@@ -66,8 +66,9 @@ def main():
     if unknown:
         raise SystemExit(f"MAP_CLASSES {unknown} are not in common.CLASSES ({', '.join(CLASSES)})")
 
-    image_encoder, _ = load_image_encoder(MODEL_CLASSES)
-    image_files, image_embeddings = embed_split(image_encoder, SPLIT, MODEL_CLASSES)
+    trained_file = model_file(MODEL_CLASSES)
+    image_encoder, _ = load_image_encoder(trained_file=trained_file)
+    image_files, image_embeddings = embed_split(image_encoder, SPLIT, trained_file=trained_file)
     rows_by_image = {}
     for row in read_caption_rows(SPLIT):
         rows_by_image.setdefault(row["image_id"], []).append(row)
@@ -100,14 +101,14 @@ def main():
         axis.scatter(*image_positions[image_colours == index].T, marker="o", s=30, edgecolors="white", linewidths=0.6, color=colour, label=name)
     axis_name = "t-SNE" if METHOD == "tsne" else "PC"
     axis.set(xlabel=f"{axis_name} 1", ylabel=f"{axis_name} 2")
-    axis.set_title(f"{SPLIT} images (o) and their captions (x), coloured by class ({model_file(MODEL_CLASSES)})", fontsize=11)
+    axis.set_title(f"{SPLIT} images (o) and their captions (x), coloured by class ({trained_file})", fontsize=11)
     class_legend = axis.legend(loc="upper left", fontsize=8, frameon=False, bbox_to_anchor=(1, 1))
     axis.add_artist(class_legend)
     modalities = [Line2D([], [], marker="o", linestyle="", color="grey", label="image"),
                   Line2D([], [], marker="x", linestyle="", color="grey", label="caption")]
     axis.legend(handles=modalities, loc="lower left", fontsize=8, frameon=False, bbox_to_anchor=(1, 0))
     figure.tight_layout()
-    output_file = model_file(MODEL_CLASSES).parent / f"{SPLIT}_semantic_map.png"
+    output_file = trained_file.parent / f"{SPLIT}_semantic_map.png"
     figure.savefig(output_file, dpi=150)
     print(f"wrote {output_file}")
 

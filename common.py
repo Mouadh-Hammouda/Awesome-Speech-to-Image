@@ -1,4 +1,5 @@
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import torch
@@ -6,11 +7,11 @@ import torch
 DATA_DIR = Path("data")
 RAW_DIR = Path("data/raw")
 SPLITS = ["train", "val"]
-RESULTS_DIR = Path("results/image_to_caption_bge_m3_fixed_lr")
+RESULTS_DIR = Path("results")
 
 LOAD_SIZE = 140
 IMAGE_SIZE = 128
-EMBEDDING_SIZE = 256
+EMBEDDING_SIZE = 512
 TEMPERATURE = 0.05
 # Use None to train on every image.
 TRAIN_CLASSES = None
@@ -33,11 +34,38 @@ CLASSES = {
 }
 
 
-def model_file(class_names=None):
-    # A model trained on only some classes gets its own folder, e.g. cat_dog/, so it never overwrites another.
+def results_directory(class_names=None):
     if class_names is None:
-        return RESULTS_DIR / "model.pt"
-    return RESULTS_DIR / "_".join(sorted(name.lower() for name in class_names)) / "model.pt"
+        return RESULTS_DIR
+    return RESULTS_DIR / "_".join(sorted(name.lower() for name in class_names))
+
+
+def create_run_directory(class_names=None):
+    directory = results_directory(class_names)
+    directory.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc)
+    while True:
+        run_directory = directory / f"training_{timestamp:%Y-%m-%d_%H-%M-%S-%f}"
+        try:
+            run_directory.mkdir()
+            return run_directory
+        except FileExistsError:
+            timestamp += timedelta(microseconds=1)
+
+
+def model_file(class_names=None):
+    directory = results_directory(class_names)
+    legacy_directory = RESULTS_DIR / "image_to_caption_bge_m3_fixed_lr" / directory.relative_to(RESULTS_DIR)
+    timestamp_pattern = "????-??-??_??-??-??-??????"
+    run_models = [
+        *directory.glob(f"training_{timestamp_pattern}/model.pt"),
+        *legacy_directory.glob(f"{timestamp_pattern}/model.pt"),
+    ]
+    return max(
+        (path for path in run_models if path.is_file()),
+        key=lambda path: path.parent.name.removeprefix("training_"),
+        default=legacy_directory / "model.pt",
+    )
 
 
 def get_device():

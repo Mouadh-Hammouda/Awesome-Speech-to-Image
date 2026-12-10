@@ -12,21 +12,22 @@ BATCH_SIZE = 128
 device = get_device()
 
 
-def load_image_encoder(class_names=None):
-    checkpoint = torch.load(model_file(class_names), map_location="cpu")
+def load_image_encoder(class_names=None, *, trained_file=None):
+    trained_file = trained_file or model_file(class_names)
+    checkpoint = torch.load(trained_file, map_location="cpu")
     image_encoder = ImageEncoderCNN().to(device)
     image_encoder.load_state_dict(checkpoint["image_encoder"])
     return image_encoder.eval(), checkpoint["caption_pca"]
 
 
-def load_encoders(class_names=None):
-    image_encoder, pca = load_image_encoder(class_names)
+def load_encoders(class_names=None, *, trained_file=None):
+    image_encoder, pca = load_image_encoder(class_names, trained_file=trained_file)
     return image_encoder, CaptionTextEncoder(pca, device)
 
 
 @torch.no_grad()
-def embed_split(image_encoder, split, class_names=None):
-    trained_file = model_file(class_names)
+def embed_split(image_encoder, split, class_names=None, *, trained_file=None):
+    trained_file = trained_file or model_file(class_names)
     embeddings_file = trained_file.parent / f"{split}_image_embeddings.pt"
     # Saved embeddings are out of date once the model has been retrained.
     if embeddings_file.exists() and embeddings_file.stat().st_mtime > trained_file.stat().st_mtime:

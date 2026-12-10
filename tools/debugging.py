@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 from matplotlib.offsetbox import AnnotationBbox, OffsetImage
 from PIL import Image
 from sklearn.metrics import ConfusionMatrixDisplay
-from common import CLASSES, TRAIN_CLASSES
+from common import CLASSES, TRAIN_CLASSES, model_file
 from data_processing.caption_data import class_of, load_caption_embeddings, read_caption_rows
 from retrieval.caption_retrieval import device, embed_split, load_encoders
 from training.train_image_to_caption import TEMPERATURE
@@ -43,8 +43,9 @@ def class_embeddings(text_encoder):
 
 @torch.no_grad()
 def main():
-    image_encoder, text_encoder = load_encoders(MODEL_CLASSES)
-    image_files, image_embeddings = embed_split(image_encoder, SPLIT, MODEL_CLASSES)
+    trained_file = model_file(MODEL_CLASSES)
+    image_encoder, text_encoder = load_encoders(trained_file=trained_file)
+    image_files, image_embeddings = embed_split(image_encoder, SPLIT, trained_file=trained_file)
     labels = true_classes(image_files)
 
     probabilities = (image_embeddings.to(device) @ class_embeddings(text_encoder).T / TEMPERATURE).softmax(dim=1).cpu()

@@ -1,6 +1,8 @@
+import argparse
 import random
 import sys
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 # Allow direct execution from the repository root: python3 training/train_image_to_caption.py.
 if __package__ in (None, ""):
@@ -9,7 +11,7 @@ if __package__ in (None, ""):
 import torch
 import torch.nn.functional as F
 from data_processing.caption_data import CaptionSplit, augment, centre_crop
-from common import TEMPERATURE, TRAIN_CLASSES, get_device, model_file
+from common import TEMPERATURE, TRAIN_CLASSES, create_run_directory, get_device
 from models.caption_text_encoder import PCA_FILE
 from models.image_cnn import ImageEncoderCNN
 
@@ -118,6 +120,18 @@ def load_checkpoint(checkpoint_file, pca):
     return checkpoint
 
 
+def save_checkpoint(checkpoint, path):
+    # Publish the file only after torch.save finishes, so readers see a complete checkpoint.
+    temporary_file = NamedTemporaryFile(dir=path.parent, delete=False)
+    temporary_path = Path(temporary_file.name)
+    try:
+        with temporary_file:
+            torch.save(checkpoint, temporary_file)
+        temporary_path.replace(path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+
 def resume_training(checkpoint, output_file, image_encoder, optimizer, val_data):
     if checkpoint is None:
         return 1, -1.0
@@ -141,12 +155,17 @@ def resume_training(checkpoint, output_file, image_encoder, optimizer, val_data)
     return start_epoch, best_recall
 
 
-def main():
-    output_file = model_file(TRAIN_CLASSES)
-    output_file.parent.mkdir(parents=True, exist_ok=True)
-    checkpoint_file = output_file.with_name("checkpoint.pt")
+def main(resume_dir=None):
+    run_directory = create_run_directory(TRAIN_CLASSES) if resume_dir is None else Path(resume_dir)
+    output_file = run_directory / "model.pt"
+    checkpoint_file = run_directory / "checkpoint.pt"
+    print(f"Results directory: {run_directory}", flush=True)
     pca = torch.load(PCA_FILE, map_location="cpu")
-    checkpoint = load_checkpoint(checkpoint_file, pca)
+    checkpoint = None
+    if resume_dir is not None:
+        checkpoint = load_checkpoint(checkpoint_file, pca)
+        if checkpoint is None:
+            raise SystemExit(f"No training checkpoint found at {checkpoint_file}")
 
     print("Loading images...", flush=True)
     train_data = CaptionSplit("train", class_names=TRAIN_CLASSES)
@@ -172,11 +191,13 @@ def main():
         model = {"image_encoder": image_encoder.state_dict(), "caption_pca": pca}
         if recall_at_10 > best_recall:
             best_recall = recall_at_10
-            torch.save(model, output_file)
+            save_checkpoint(model, output_file)
             print(f"saved best model to {output_file} (R@10 {best_recall:.2f}%)", flush=True)
         latest = dict(model, optimizer=optimizer.state_dict(), epoch=epoch, best_recall=best_recall)
-        torch.save(latest, checkpoint_file)
+        save_checkpoint(latest, checkpoint_file)
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="Train the image-to-caption CNN.")
+    parser.add_argument("--resume", type=Path, metavar="RUN_DIR", help="Continue an existing run from its checkpoint.")
+    main(parser.parse_args().resume)

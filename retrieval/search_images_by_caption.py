@@ -10,7 +10,7 @@ import torch
 import matplotlib.pyplot as plt
 from matplotlib.widgets import RadioButtons, TextBox
 from PIL import Image
-from common import TRAIN_CLASSES
+from common import TRAIN_CLASSES, model_file
 from retrieval.caption_retrieval import embed_split, load_encoders
 
 SEARCH_SPLITS = ("val", "train", "test")
@@ -43,9 +43,10 @@ def show_matches(axes, image_files, scores):
 
 def main():
     print("Loading model...", flush=True)
-    image_encoder, text_encoder = load_encoders(MODEL_CLASSES)
+    trained_file = model_file(MODEL_CLASSES)
+    image_encoder, text_encoder = load_encoders(trained_file=trained_file)
     # Fetched the first time each split is selected, so startup only pays for the first one.
-    embedded_splits = {SEARCH_SPLITS[0]: embed_split(image_encoder, SEARCH_SPLITS[0], MODEL_CLASSES)}
+    embedded_splits = {SEARCH_SPLITS[0]: embed_split(image_encoder, SEARCH_SPLITS[0], trained_file=trained_file)}
 
     figure, axes = plt.subplots(GRID_ROWS, GRID_COLUMNS, figsize=(15, 8))
     figure.canvas.manager.set_window_title("Caption search")
@@ -71,7 +72,7 @@ def main():
             figure.suptitle(f"Loading {split} images...")
             figure.canvas.draw()
             figure.canvas.flush_events()
-            embedded_splits[split] = embed_split(image_encoder, split, MODEL_CLASSES)
+            embedded_splits[split] = embed_split(image_encoder, split, trained_file=trained_file)
             figure.suptitle(f"{split} ready, type a caption below and press Enter")
             figure.canvas.draw_idle()
         search(text_box.text)

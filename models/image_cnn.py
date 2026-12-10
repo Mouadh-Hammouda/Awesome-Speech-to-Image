@@ -11,33 +11,30 @@ import torch.nn.functional as F
 from common import EMBEDDING_SIZE
 
 
+def conv_block(in_channels, out_channels):
+    return (
+        nn.Conv2d(in_channels, out_channels, 3, padding=1),
+        nn.BatchNorm2d(out_channels),
+        nn.ReLU(),
+        nn.MaxPool2d(2),
+    )
+
+
 class ImageEncoderCNN(nn.Module):
     def __init__(self):
         super().__init__()
+        channels = (3, 16, 32, 64, 128, 256, 512, 1024)
+        pool_size = 2
+        conv_layers = []
+        for in_channels, out_channels in zip(channels, channels[1:]):
+            conv_layers.extend(conv_block(in_channels, out_channels))
+
+        # Keep layer indices compatible with saved checkpoints.
         self.layers = nn.Sequential(
-            nn.Conv2d(3, 32, 3, padding=1),
-            nn.BatchNorm2d(32),
-            nn.ReLU(),
-            nn.MaxPool2d(2),
-            nn.Conv2d(32, 64, 3, padding=1),
-            nn.BatchNorm2d(64),
-            nn.ReLU(),
-            nn.MaxPool2d(2),
-            nn.Conv2d(64, 128, 3, padding=1),
-            nn.BatchNorm2d(128),
-            nn.ReLU(),
-            nn.MaxPool2d(2),
-            nn.Conv2d(128, 256, 3, padding=1),
-            nn.BatchNorm2d(256),
-            nn.ReLU(),
-            nn.MaxPool2d(2),
-            nn.Conv2d(256, 512, 3, padding=1),
-            nn.BatchNorm2d(512),
-            nn.ReLU(),
-            nn.MaxPool2d(2),
-            nn.AdaptiveAvgPool2d((2, 2)),
+            *conv_layers,
+            nn.AdaptiveAvgPool2d((pool_size, pool_size)),
             nn.Flatten(),
-            nn.Linear(2048, EMBEDDING_SIZE),
+            nn.Linear(channels[-1] * pool_size**2, EMBEDDING_SIZE),
         )
 
     def forward(self, images):
