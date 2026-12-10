@@ -24,8 +24,7 @@ def main():
     # Text captions and spoken captions of a few classes in one map; hovering shows the sentence.
     class_names = list(MAP_CLASSES or CLASSES)
     data, model = Split(SPLIT), load_trained(MODEL_SETUP)
-    clip_classes = data.image_main_classes[data.caption_images].tolist()
-    names = [list(CLASSES)[index] if index < len(CLASSES) else None for index in clip_classes]
+    names = [data.main_class_name(image) for image in data.caption_images.tolist()]
     rows = [row for row, name in enumerate(names) if name in class_names]
 
     embeddings = model.embed_all("audio", data, torch.tensor(rows)).cpu().float()

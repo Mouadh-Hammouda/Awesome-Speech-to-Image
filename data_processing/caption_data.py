@@ -8,8 +8,8 @@ MIN_CAPTION_VOTES = 2
 
 
 def class_votes(captions):
-    # For each class in CLASSES, how many of the captions name it.
-    word_sets = [set(NOT_CLASS_PHRASES.sub("", caption).split()) for caption in captions]
+    # For each class in CLASSES, how many of the captions name it. Upper case, as the class words are, so Split.texts match too.
+    word_sets = [set(NOT_CLASS_PHRASES.sub("", caption.upper()).split()) for caption in captions]
     return [sum(bool(words & class_words) for words in word_sets) for class_words in CLASSES.values()]
 
 

@@ -8,8 +8,9 @@ if __package__ in (None, ""):
 import matplotlib.pyplot as plt
 from matplotlib.widgets import RadioButtons
 from common import MAX_FRAMES, HOP_LENGTH, SAMPLE_RATE
+from data_processing.dataset import Split
 from retrieval.caption_retrieval import embed_split
-from retrieval.result_grid import image_captions, make_window, show_results
+from retrieval.result_grid import make_window, show_results
 from retrieval.speech_retrieval import Recorder, embed_speech, trim_silence
 from training.run import load_trained
 
@@ -23,8 +24,8 @@ MIN_SECONDS = 0.3
 
 
 def load_split(model, split):
-    # Image files, image embeddings, and captions of a split.
-    return *embed_split(model, split), image_captions(split)
+    # A split of the images the model was trained on, and their embeddings.
+    return Split(split, model.class_names), embed_split(model, split)[1]
 
 
 def main():
@@ -60,10 +61,10 @@ def main():
         timer.start()
 
     def search():
-        image_files, image_embeddings, captions = embedded_splits[split_buttons.value_selected]
+        data, image_embeddings = embedded_splits[split_buttons.value_selected]
         scores = image_embeddings @ last_speech[0]
         top_scores, top_images = scores.topk(min(TOP_K, len(image_embeddings)))
-        show_results(axes, [image_files[image] for image in top_images.tolist()], top_scores.tolist(), captions)
+        show_results(axes, data, top_images.tolist(), top_scores.tolist())
 
     def on_press(event):
         if event.inaxes is record_axis and recorder.stream is None:

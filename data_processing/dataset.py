@@ -54,6 +54,15 @@ class Split:
         self.texts = [rows[row]["caption"].capitalize() for row in self.cached_rows.tolist()]
         self.image_classes, self.image_main_classes = classes[self.cached_images], main_classes[self.cached_images]
 
+    def image_texts(self, image):
+        # What each caption of an image says, in metadata order.
+        return [self.texts[row] for row in self.image_rows[image]]
+
+    def main_class_name(self, image):
+        # The name of an image's one clear class, or None if it has none (OTHER).
+        index = int(self.image_main_classes[image])
+        return list(CLASSES)[index] if index < len(CLASSES) else None
+
     def count(self, modality):
         return len(self.caption_images) if modality in ROW_MODALITIES else len(self.image_ids)
 
