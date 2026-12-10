@@ -5,7 +5,7 @@ from functools import cached_property
 import torch
 
 from common import CLASSES
-from data_processing.modality import MODALITIES
+from training.batches import Owner
 
 RECALL_KS = (1, 5, 10)
 PRECISION_K = 10
@@ -34,16 +34,13 @@ def embed(model, data, modalities, image_count=None):
 
 class Search:
     # query -> target on a Split, from the embeddings of embed with the same image_count.
-    # A query's own target is the exact row when both are rows (the caption a recording is a reading of), else its image.
-    # by_image judges a row -> row search by image instead: any caption of the clip's photo is its own.
+    # A query's own targets are as batches.Owner says. by_image judges a row -> row search by image instead: any caption of the clip's photo is its own.
     def __init__(self, data, embeddings, query, target, image_count=None, by_image=False):
         self.queries, self.targets = embeddings[query], embeddings[target]
         device = self.queries.device
         query_indices, target_indices = indices_of(data, query, image_count), indices_of(data, target, image_count)
-        query_images, target_images = data.image_of(query)[query_indices].to(device), data.image_of(target)[target_indices].to(device)
-        by_row = MODALITIES[query].per_row and MODALITIES[target].per_row and not by_image
-        self.query_own = query_indices.to(device) if by_row else query_images
-        self.target_own = target_indices.to(device) if by_row else target_images
+        self.owner = Owner(data, query, query_indices, target, target_indices, by_image, device)
+        query_images, target_images = self.owner.first_images, self.owner.second_images
         classes, main_classes = data.image_classes.to(device), data.image_main_classes.to(device)
         self.query_classes, self.target_classes = classes[query_images], classes[target_images]
         self.query_main_classes, self.target_main_classes = main_classes[query_images], main_classes[target_images]
@@ -53,7 +50,7 @@ class Search:
         return self.queries[queries] @ self.targets.T
 
     def is_own(self, queries):
-        return self.query_own[queries, None] == self.target_own[None, :]
+        return self.owner.own(queries)
 
     @cached_property
     def _ranked(self):

@@ -7,8 +7,8 @@ import time
 import torch
 
 from data_processing.dataset import Split
-from data_processing.modality import MODALITIES
 from tools.plots import plot_confusion, plot_run
+from training.batches import epoch_batches
 from training.console import TrainingDisplay
 from training.losses import contrastive
 from training.evaluation import CLASS_NAMES, PRECISION_K, Search, describe, embed, evaluate, search_name
@@ -16,35 +16,14 @@ from training.model import Model, device
 from training.run import Run
 
 
-def epoch_batches(setup, data):
-    # (images, rows) of every full batch of an epoch; see Setup.batch.
-    if setup.batch == "rows":
-        rows = torch.randperm(data.count("text"))
-        return [(data.caption_images[batch], batch) for batch in rows.split(setup.batch_size) if len(batch) == setup.batch_size]
-    images = torch.randperm(data.count("image"))
-    batches = [batch for batch in images.split(setup.batch_size) if len(batch) == setup.batch_size]
-    if setup.batch == "images":
-        return [(batch, torch.tensor([random.choice(data.image_rows[image]) for image in batch.tolist()])) for batch in batches]
-    return [(batch, torch.tensor([row for image in batch.tolist() for row in data.image_rows[image]])) for batch in batches]
-
-
 def train_epoch(model, optimizer, scheduler, scaler, data, display):
     setup = model.setup
     model.train()
     paired = list(dict.fromkeys(modality for pair in setup.pairs for modality in (pair.first, pair.second)))
     batches, total_loss = epoch_batches(setup, data), 0.0
-    for step, (images, rows) in enumerate(batches, start=1):
-        # Images come one per batch image, except in "rows" batches, where each row brings its own image.
-        image_indices = data.caption_images[rows] if setup.batch == "rows" else images
-        embeddings, keys = {}, {}
-        for modality in paired:
-            if MODALITIES[modality].per_row:
-                embeddings[modality] = model.embed(modality, data.inputs(modality, rows), training=True)
-                keys[modality] = (data.caption_images[rows].to(device), rows.to(device))
-            else:
-                embeddings[modality] = model.embed(modality, data.inputs(modality, image_indices), training=True)
-                keys[modality] = (image_indices.to(device), None)
-        loss = sum(contrastive(embeddings[pair.first], embeddings[pair.second], keys[pair.first], keys[pair.second], model.temperature(pair), pair.symmetric, pair.cosine_weight) for pair in setup.pairs)
+    for step, batch in enumerate(batches, start=1):
+        embeddings = {modality: model.embed(modality, data.inputs(modality, batch.indices(modality)), training=True) for modality in paired}
+        loss = sum(contrastive(embeddings[pair.first], embeddings[pair.second], batch.owner(pair.first, pair.second, device), model.temperature(pair), pair.symmetric, pair.cosine_weight) for pair in setup.pairs)
         optimizer.zero_grad(set_to_none=True)
         scaler.scale(loss).backward()
         if setup.clip_norm is not None:
