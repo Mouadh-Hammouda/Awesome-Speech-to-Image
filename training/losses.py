@@ -24,26 +24,16 @@ class LearnableTemperature(nn.Module):
         self.log_inverse.clamp_(max=math.log(1 / MIN_TEMPERATURE))
 
 
-def positives(first_keys, second_keys):
-    # Keys are (images, rows) of a batch's inputs, rows None for images. Returns which pairs are positive, and which
-    # are left out: other rows of the same image, which are neither the positive nor a fair negative.
-    (first_images, first_rows), (second_images, second_rows) = first_keys, second_keys
-    same_image = first_images[:, None] == second_images[None]
-    if first_rows is None or second_rows is None:
-        return same_image, torch.zeros_like(same_image)
-    positive = first_rows[:, None] == second_rows[None]
-    return positive, same_image & ~positive
-
-
 def one_way(scores, positive, left_out):
     # Cross-entropy of each row picking its positives (several are pooled) among everything not left out.
     scores = scores.masked_fill(left_out, float("-inf"))
     return (scores.logsumexp(dim=1) - scores.masked_fill(~positive, float("-inf")).logsumexp(dim=1)).mean()
 
 
-def contrastive(first, second, first_keys, second_keys, temperature, symmetric=True, cosine_weight=0.0):
+def contrastive(first, second, owner, temperature, symmetric=True, cosine_weight=0.0):
+    # owner (a batches.Owner) says which second inputs are each first input's own, and which are left out.
     cosines = first.float() @ second.float().T
-    positive, left_out = positives(first_keys, second_keys)
+    positive, left_out = owner.own(), owner.left_out()
     loss = one_way(cosines / temperature, positive, left_out)
     if symmetric:
         loss = (loss + one_way(cosines.T / temperature, positive.T, left_out.T)) / 2
