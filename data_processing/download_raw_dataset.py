@@ -13,7 +13,7 @@ if __package__ in (None, ""):
 from common import RAW_DIR, print_progress
 
 SPOKENCOCO_URL = "https://data.csail.mit.edu/placesaudio/SpokenCOCO.tar.gz"
-COCO_IMAGES_URL = "http://images.cocodataset.org"
+COCO_IMAGES_URL = "https://images.cocodataset.org"
 
 MAX_PAIRS = {"train": 110000, "val": 10000}
 IMAGE_DOWNLOAD_THREADS = 16

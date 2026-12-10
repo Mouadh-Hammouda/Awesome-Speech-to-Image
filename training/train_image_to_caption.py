@@ -16,7 +16,7 @@ from common import TEMPERATURE, TRAIN_CLASSES, create_run_directory, get_device
 from models.caption_text_encoder import PCA_FILE
 from models.image_cnn import ImageEncoderCNN
 
-EPOCHS = 60
+EPOCHS = 24
 BATCH_SIZE = 256
 LEARNING_RATE = 0.001
 MIN_LEARNING_RATE = 0.00001

@@ -31,16 +31,17 @@ def load_caption_embeddings(split, rows):
 
 
 def load_images(split, image_ids):
-    images = []
-    for image_id in image_ids:
+    if not len(image_ids):
+        raise ValueError(f"No images to load for {split}.")
+    images = np.empty((len(image_ids), LOAD_SIZE, LOAD_SIZE, 3), dtype=np.uint8)
+    for index, image_id in enumerate(image_ids):
         with Image.open(RAW_DIR / split / f"{image_id}.jpg") as image:
-            padded = ImageOps.pad(
+            images[index] = ImageOps.pad(
                 image.convert("RGB"),
                 (LOAD_SIZE, LOAD_SIZE),
                 color=(128, 128, 128),
             )
-            images.append(padded)
-    return torch.from_numpy(np.stack(images)).permute(0, 3, 1, 2)
+    return torch.from_numpy(images).permute(0, 3, 1, 2)
 
 def keep_images_of_classes(rows, class_names):
     # An image is kept, with all its captions, if any of its captions mentions one of the classes.

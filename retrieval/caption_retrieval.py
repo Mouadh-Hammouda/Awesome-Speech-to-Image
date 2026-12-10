@@ -16,7 +16,14 @@ def load_image_encoder(class_names=None, *, trained_file=None):
     trained_file = trained_file or model_file(class_names)
     checkpoint = torch.load(trained_file, map_location="cpu")
     image_encoder = ImageEncoderCNN().to(device)
-    image_encoder.load_state_dict(checkpoint["image_encoder"])
+    weights = checkpoint["image_encoder"]
+    projection = image_encoder.layers[-1]
+    projection_key = f"layers.{len(image_encoder.layers) - 1}.weight"
+    weight = weights[projection_key]
+    if weight.shape[1] == 4 * projection.in_features:
+        # Older models projected four copies of each pooled channel.
+        weights[projection_key] = weight.reshape(projection.out_features, projection.in_features, 4).sum(dim=-1)
+    image_encoder.load_state_dict(weights)
     return image_encoder.eval(), checkpoint["caption_pca"]
 
 

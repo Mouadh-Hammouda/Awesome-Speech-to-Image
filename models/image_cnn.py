@@ -24,7 +24,6 @@ class ImageEncoderCNN(nn.Module):
     def __init__(self):
         super().__init__()
         channels = (3, 16, 32, 64, 128, 256, 512, 1024)
-        pool_size = 2
         conv_layers = []
         for in_channels, out_channels in zip(channels, channels[1:]):
             conv_layers.extend(conv_block(in_channels, out_channels))
@@ -32,9 +31,9 @@ class ImageEncoderCNN(nn.Module):
         # Keep layer indices compatible with saved checkpoints.
         self.layers = nn.Sequential(
             *conv_layers,
-            nn.AdaptiveAvgPool2d((pool_size, pool_size)),
+            nn.AdaptiveAvgPool2d(1),
             nn.Flatten(),
-            nn.Linear(channels[-1] * pool_size**2, EMBEDDING_SIZE),
+            nn.Linear(channels[-1], EMBEDDING_SIZE),
         )
 
     def forward(self, images):
