@@ -8,8 +8,7 @@ if __package__ in (None, ""):
 import matplotlib.pyplot as plt
 from matplotlib.widgets import RadioButtons
 from common import MAX_FRAMES, HOP_LENGTH, SAMPLE_RATE
-from data_processing.dataset import Split
-from retrieval.caption_retrieval import embed_split
+from retrieval.image_index import ImageIndex
 from retrieval.result_grid import make_window, show_results
 from retrieval.speech_retrieval import Recorder, embed_speech, trim_silence
 from training.run import load_trained
@@ -23,16 +22,12 @@ TOP_K = 10
 MIN_SECONDS = 0.3
 
 
-def load_split(model, split):
-    # A split of the images the model was trained on, and their embeddings.
-    return Split(split, model.class_names), embed_split(model, split)[1]
-
-
 def main():
     print("Loading model and images...", flush=True)
     model = load_trained(MODEL_SETUP, MODEL_CLASSES)
     # Fetched the first time each split is selected, so startup only pays for the first one.
-    embedded_splits = {SEARCH_SPLITS[0]: load_split(model, SEARCH_SPLITS[0])}
+    index = ImageIndex(model)
+    index.load(SEARCH_SPLITS[0])
     recorder = Recorder()
     last_speech = [None]
 
@@ -61,10 +56,7 @@ def main():
         timer.start()
 
     def search():
-        data, image_embeddings = embedded_splits[split_buttons.value_selected]
-        scores = image_embeddings @ last_speech[0]
-        top_scores, top_images = scores.topk(min(TOP_K, len(image_embeddings)))
-        show_results(axes, data, top_images.tolist(), top_scores.tolist())
+        show_results(axes, *index.search(last_speech[0], split_buttons.value_selected, TOP_K))
 
     def on_press(event):
         if event.inaxes is record_axis and recorder.stream is None:
@@ -91,8 +83,7 @@ def main():
 
     def change_split(split):
         def finish():
-            if split not in embedded_splits:
-                embedded_splits[split] = load_split(model, split)
+            index.load(split)
             if last_speech[0] is None:
                 set_status(f"Searching {split} images, hold the button and describe a picture")
             else:

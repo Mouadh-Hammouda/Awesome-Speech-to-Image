@@ -5,12 +5,10 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import torch
 import matplotlib.pyplot as plt
 from matplotlib.widgets import RadioButtons, TextBox
 from models.caption_text_encoder import CaptionTextEncoder
-from data_processing.dataset import Split
-from retrieval.caption_retrieval import embed_split
+from retrieval.image_index import ImageIndex
 from retrieval.result_grid import make_window, set_status, show_results
 from training.model import device
 from training.run import load_trained
@@ -23,25 +21,13 @@ SEARCH_SPLITS = ("val", "train")
 TOP_K = 10
 
 
-@torch.no_grad()
-def find_matches(caption, text_encoder, image_embeddings):
-    # The TOP_K best images for a typed caption and their cosine scores, as in val evaluation.
-    scores = text_encoder.embed([caption]).to(device) @ image_embeddings.T
-    top_scores, top_images = scores[0].topk(min(TOP_K, len(image_embeddings)))
-    return top_images.tolist(), top_scores.tolist()
-
-
-def load_split(model, split):
-    # A split of the images the model was trained on, and their embeddings.
-    return Split(split, model.class_names), embed_split(model, split)[1]
-
-
 def main():
     # A window with a caption box: type a caption, press Enter, and the closest images are shown.
     print("Loading model...", flush=True)
     model = load_trained(MODEL_SETUP, MODEL_CLASSES)
     text_encoder = CaptionTextEncoder(device)
-    embedded_splits = {SEARCH_SPLITS[0]: load_split(model, SEARCH_SPLITS[0])}
+    index = ImageIndex(model)
+    index.load(SEARCH_SPLITS[0])
 
     figure, axes = make_window("Caption search", "Type a caption below and press Enter")
     split_buttons = RadioButtons(figure.add_axes([0.01, 0.02, 0.07, 0.11]), SEARCH_SPLITS)
@@ -54,16 +40,14 @@ def main():
         if not caption:
             return
         split = split_buttons.value_selected
-        data, image_embeddings = embedded_splits[split]
-        top_images, top_scores = find_matches(caption, text_encoder, image_embeddings)
-        show_results(axes, data, top_images, top_scores)
+        show_results(axes, *index.search(text_encoder.embed([caption])[0], split, TOP_K))
         set_status(figure, f"{split}: {caption}")
 
     def change_split(split):
         # Loads a split the first time it is chosen, then repeats the search there.
-        if split not in embedded_splits:
+        if not index.loaded(split):
             set_status(figure, f"Loading {split} images...")
-            embedded_splits[split] = load_split(model, split)
+            index.load(split)
             set_status(figure, f"{split} ready, type a caption below and press Enter")
         search(text_box.text)
         text_box.begin_typing()
