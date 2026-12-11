@@ -17,6 +17,7 @@ NOT_AVERAGED = {"PEOPLE"}
 @dataclass
 class Queries:
     # The queries a metric is computed over: all of a search's, or (class_index) only those whose image has that class.
+    # class_indices are the classes the search is judged on: those its Split was restricted to, else every class.
     # Per query, in the same order: rank of its best own target (1 when nothing scores higher), its top PRECISION_K
     # targets, and its classes (query x class, bool). measures holds, per Distance, "own <name>" (to its closest own
     # target) and "other <name>" (mean to the other targets), for every query or, for a sampled distance, the sampled ones.
@@ -26,6 +27,7 @@ class Queries:
     target_classes: torch.Tensor
     measures: dict
     class_index: int | None
+    class_indices: list
 
 
 # Every metric, in the order they are defined here: a Metric subclass with a name adds itself, a Distance adds two.
@@ -180,11 +182,11 @@ class Mahalanobis(Distance):
 
 def class_precisions(queries):
     # {class index: share of the top PRECISION_K targets of its queries that have the class too}: the one class of a
-    # class's queries, else every averaged class that has queries.
+    # class's queries, else every averaged class of the search that has queries.
     if queries.class_index is not None:
         indices = [queries.class_index]
     else:
-        indices = [index for index, name in enumerate(CLASS_NAMES) if name not in NOT_AVERAGED]
+        indices = [index for index in queries.class_indices if CLASS_NAMES[index] not in NOT_AVERAGED]
     top_share = queries.target_classes[queries.top].float().mean(dim=1)
     return {index: top_share[queries.classes[:, index], index].mean().item() for index in indices if queries.classes[:, index].any()}
 

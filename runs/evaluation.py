@@ -38,6 +38,8 @@ class Search:
         self.distances = [distance for distance in DISTANCES if distance.per_epoch or not per_epoch]
         self.measured_metrics = [metric for metric in METRICS if metric.per_epoch or not per_epoch]
         self.queries, self.targets = embeddings[query], embeddings[target]
+        # The classes it is judged on: those the Split was restricted to, else every class.
+        self.class_indices = [index for index, name in enumerate(CLASS_NAMES) if data.class_names is None or name in data.class_names]
         device = self.queries.device
         query_indices, target_indices = indices_of(data, query, image_count), indices_of(data, target, image_count)
         self.owner = Owner(data, query, query_indices, target, target_indices, by_image, device)
@@ -97,12 +99,12 @@ class Search:
         ranked = self._ranked
         mask = torch.ones(len(self.queries), dtype=torch.bool, device=self.queries.device) if class_index is None else self.query_classes[:, class_index]
         measures = {name: values[mask[positions]] for positions, measured in self._measured.values() for name, values in measured.items()}
-        return Queries(ranked["rank"][mask], ranked["top"][mask], self.query_classes[mask], self.target_classes, measures, class_index)
+        return Queries(ranked["rank"][mask], ranked["top"][mask], self.query_classes[mask], self.target_classes, measures, class_index, self.class_indices)
 
     def metrics(self):
-        # Every metric of runs.metrics.METRICS, over all queries and over each class with queries, keyed by runs.metrics.key.
+        # Every metric of runs.metrics.METRICS, over all queries and over each class of the search that has queries, keyed by runs.metrics.key.
         metrics = {}
-        for class_index, class_name in [(None, None), *enumerate(CLASS_NAMES)]:
+        for class_index, class_name in [(None, None), *((index, CLASS_NAMES[index]) for index in self.class_indices)]:
             queries = self.group(class_index)
             if len(queries.rank):
                 metrics.update({key(metric.name, class_name): metric.compute(queries) for metric in self.measured_metrics})

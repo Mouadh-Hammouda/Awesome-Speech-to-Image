@@ -105,7 +105,9 @@ def plot_classes(run, output_file):
                 values = series(val, first, key(member, class_name))
                 if values is not None:
                     axis.plot(history.epochs, values, STYLES[member_index % len(STYLES)], color=f"C{class_index}", linewidth=1.2)
-    handles = [Line2D([], [], color=f"C{index}", linewidth=2, label=name) for index, name in enumerate(CLASS_NAMES)]
+    # Only the classes the run logged, e.g. those it was trained on.
+    logged = {class_name for metrics in val.values() for class_name in CLASS_NAMES if any(name.startswith(f"{class_name} ") for name in metrics)}
+    handles = [Line2D([], [], color=f"C{index}", linewidth=2, label=name) for index, name in enumerate(CLASS_NAMES) if name in logged]
     # A panel of several metrics, e.g. "own cos" and "other cos" under "cos", tells them apart by line style: "own" solid, "other" dashed.
     styles = dict.fromkeys(member.replace(title, "").strip() for title, members in metric_panels().items() if len(members) > 1 for member in members)
     handles += [Line2D([], [], color="black", linestyle=STYLES[index], label=name) for index, name in enumerate(styles)]
