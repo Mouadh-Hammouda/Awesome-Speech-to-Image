@@ -4,23 +4,14 @@ from functools import cached_property
 
 import torch
 
-from runs.metrics import CLASS_NAMES, METRICS, PRECISION_K, Queries, key
+from runs.metrics import CLASS_NAMES, DISTANCES, METRICS, PRECISION_K, Queries, key
 from training.batches import Owner
 
 # Queries are scored against all targets this many at a time, so 10,000 x 10,000 score matrices never sit in memory at once.
 CHUNK_SIZE = 2048
-# Added to the targets' covariance, relative to its mean variance: unit vectors leave it singular.
-RIDGE = 1e-3
-# The distances are averaged over at most this many evenly spaced queries (to every target): Manhattan has no matrix
+# A sampled Distance is averaged over at most this many evenly spaced queries (to every target): Manhattan has no matrix
 # product to lean on, and 25,000 clips x 25,000 captions took minutes, while a mean over this many barely moves.
 DISTANCE_QUERIES = 2000
-# Manhattan distance takes a query x target x dimension array (cdist builds it whole on MPS), so it is made this many elements at a time.
-MANHATTAN_ELEMENTS = 2**26
-
-
-def manhattan(queries, targets):
-    rows = max(1, MANHATTAN_ELEMENTS // targets.numel())
-    return torch.cat([(queries[start:start + rows, None] - targets[None]).abs().sum(dim=2) for start in range(0, len(queries), rows)])
 
 
 def search_name(search):
@@ -60,67 +51,49 @@ class Search:
         return self.owner.own(queries)
 
     @cached_property
-    def _whitening(self):
-        # The matrix that takes embeddings to where the targets' covariance is the identity (Cholesky, worked out on the CPU in float64).
-        targets = self.targets.cpu().double()
-        covariance = torch.cov(targets.T).reshape(targets.shape[1], targets.shape[1])
-        covariance += RIDGE * covariance.diagonal().mean().clamp(min=1e-12) * torch.eye(len(covariance), dtype=covariance.dtype)
-        lower = torch.linalg.cholesky(covariance)
-        return torch.linalg.solve_triangular(lower, torch.eye(len(lower), dtype=lower.dtype), upper=False).T.float().to(self.targets.device)
-
-    @cached_property
-    def _whitened_targets(self):
-        return self.targets.float() @ self._whitening
-
-    def distances(self, queries):
-        # The Manhattan, Euclidean and Mahalanobis distances of the queries at these positions to every target.
-        chosen, targets = self.queries[queries].float(), self.targets.float()
-        return {"manhattan": manhattan(chosen, targets), "euclidean": torch.cdist(chosen, targets),
-                "mahalanobis": torch.cdist(chosen @ self._whitening, self._whitened_targets)}
-
-    @cached_property
     def _ranked(self):
-        # Per query: the rank of its best own target (1 when nothing scores higher), the cosine to it,
-        # the mean cosine to every other target, and its top PRECISION_K targets.
+        # Per query: the rank of its best own target by cosine (1 when nothing scores higher), and its top PRECISION_K targets.
         chunks = []
         for start in range(0, len(self.queries), CHUNK_SIZE):
             queries = slice(start, start + CHUNK_SIZE)
             scores, is_own = self.scores(queries), self.is_own(queries)
-            others = (~is_own).sum(dim=1).clamp(min=1)
             own = scores.masked_fill(~is_own, float("-inf")).max(dim=1).values
-            chunk = {"rank": (scores > own[:, None]).sum(dim=1) + 1, "own cos": own, "other cos": scores.masked_fill(is_own, 0).sum(dim=1) / others,
-                     "top": scores.topk(min(PRECISION_K, scores.shape[1]), dim=1).indices}
-            chunks.append(chunk)
+            chunks.append({"rank": (scores > own[:, None]).sum(dim=1) + 1, "top": scores.topk(min(PRECISION_K, scores.shape[1]), dim=1).indices})
         return {key: torch.cat([chunk[key] for chunk in chunks]) for key in chunks[0]}
 
     @cached_property
-    def _distance_sample(self):
-        # The positions of the DISTANCE_QUERIES evenly spaced queries the distances are taken on.
+    def _sample(self):
+        # The positions of the DISTANCE_QUERIES evenly spaced queries a sampled Distance is taken on.
         return torch.linspace(0, len(self.queries) - 1, min(DISTANCE_QUERIES, len(self.queries))).round().long().unique().to(self.queries.device)
 
     @cached_property
-    def _distances(self):
-        # Per sampled query and distance: the one to its nearest own target, and the mean to every other.
-        chunks = []
-        for queries in self._distance_sample.split(CHUNK_SIZE):
-            is_own = self.is_own(queries)
-            others = (~is_own).sum(dim=1).clamp(min=1)
-            chunk = {}
-            for name, distances in self.distances(queries).items():
-                chunk[f"own {name}"] = distances.masked_fill(~is_own, float("inf")).min(dim=1).values
-                chunk[f"other {name}"] = distances.masked_fill(is_own, 0).sum(dim=1) / others
-            chunks.append(chunk)
-        return {key: torch.cat([chunk[key] for chunk in chunks]) for key in chunks[0]}
+    def _measured(self):
+        # Per Distance: the positions of the queries it was taken on, and per query its value to the closest own target
+        # ("own <name>") and its mean to every other target ("other <name>").
+        measured = {}
+        everyone = torch.arange(len(self.queries), device=self.queries.device)
+        for distance in DISTANCES:
+            positions = self._sample if distance.sampled else everyone
+            prepared = distance.prepare(self.targets.float())
+            own, other = [], []
+            for queries in positions.split(CHUNK_SIZE):
+                values, is_own = distance.between(self.queries[queries].float(), prepared), self.is_own(queries)
+                if distance.higher_is_closer:
+                    own.append(values.masked_fill(~is_own, float("-inf")).max(dim=1).values)
+                else:
+                    own.append(values.masked_fill(~is_own, float("inf")).min(dim=1).values)
+                other.append(values.masked_fill(is_own, 0).sum(dim=1) / (~is_own).sum(dim=1).clamp(min=1))
+            measured[distance.name] = positions, {f"own {distance.name}": torch.cat(own), f"other {distance.name}": torch.cat(other)}
+        return measured
 
     def ranks(self):
         return self._ranked["rank"]
 
     def group(self, class_index=None):
         # The Queries of every query, or of those whose image has the class at class_index.
-        ranked, distances = self._ranked, self._distances
+        ranked = self._ranked
         mask = torch.ones(len(self.queries), dtype=torch.bool, device=self.queries.device) if class_index is None else self.query_classes[:, class_index]
-        sampled = mask[self._distance_sample]
-        measures = {"own cos": ranked["own cos"][mask], "other cos": ranked["other cos"][mask], **{name: values[sampled] for name, values in distances.items()}}
+        measures = {name: values[mask[positions]] for positions, measured in self._measured.values() for name, values in measured.items()}
         return Queries(ranked["rank"][mask], ranked["top"][mask], self.query_classes[mask], self.target_classes, measures, class_index)
 
     def metrics(self):

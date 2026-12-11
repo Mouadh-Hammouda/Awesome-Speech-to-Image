@@ -18,8 +18,8 @@ NOT_AVERAGED = {"PEOPLE"}
 class Queries:
     # The queries a metric is computed over: all of a search's, or (class_index) only those whose image has that class.
     # Per query, in the same order: rank of its best own target (1 when nothing scores higher), its top PRECISION_K
-    # targets, and its classes (query x class, bool). measures holds per-query means: "own cos" and "other cos" for every
-    # query, "own manhattan", "other manhattan" and the same for euclidean and mahalanobis for those among the evenly spaced sample the distances are taken on.
+    # targets, and its classes (query x class, bool). measures holds, per Distance, "own <name>" (to its closest own
+    # target) and "other <name>" (mean to the other targets), for every query or, for a sampled distance, the sampled ones.
     rank: torch.Tensor
     top: torch.Tensor
     classes: torch.Tensor
@@ -28,8 +28,10 @@ class Queries:
     class_index: int | None
 
 
-# Every Metric subclass, in the order they are defined here; a subclass adds itself.
+# Every metric, in the order they are defined here: a Metric subclass with a name adds itself, a Distance adds two.
 METRICS = []
+# Every Distance subclass, which Search measures each query's own and other targets by.
+DISTANCES = []
 
 
 class Metric:
@@ -45,7 +47,8 @@ class Metric:
 
     def __init_subclass__(cls):
         super().__init_subclass__()
-        METRICS.append(cls())
+        if "name" in cls.__dict__:
+            METRICS.append(cls())
 
     def compute(self, queries):
         raise NotImplementedError
@@ -86,64 +89,85 @@ class MedianRank(Metric):
         return queries.rank.float().median().item()
 
 
-# Closer to the own target is better, and further from the others: a cosine is closer when higher, a distance when lower.
-class OwnCosine(Metric):
-    name, format, summary, panel = "own cos", ".3f", True, "cos"
+class Distance:
+    # How far a query is from a target. Each one is logged as two metrics: "own <name>", to the query's closest own
+    # target, and "other <name>", the mean to every other target. Closer to the own and further from the others is better.
+    name: str
+    # A similarity such as the cosine is closer when higher; a distance when lower.
+    higher_is_closer = False
+    # Worked out on an evenly spaced sample of queries only (evaluation.DISTANCE_QUERIES), for a slow one.
+    sampled = True
+    summary = False
+
+    def __init_subclass__(cls):
+        super().__init_subclass__()
+        distance = cls()
+        DISTANCES.append(distance)
+        METRICS.extend([DistanceMetric(distance, "own"), DistanceMetric(distance, "other")])
+
+    def prepare(self, targets):
+        # Whatever between needs of all the targets, worked out once per search.
+        return targets
+
+    def between(self, queries, prepared):
+        # queries x targets.
+        raise NotImplementedError
+
+
+class DistanceMetric(Metric):
+    format = ".3f"
+
+    def __init__(self, distance, side):
+        self.name, self.panel, self.summary = f"{side} {distance.name}", distance.name, distance.summary
+        self.higher_is_better = (side == "own") == distance.higher_is_closer
 
     def compute(self, queries):
-        return queries.measures["own cos"].mean().item()
+        return queries.measures[self.name].mean().item()
 
 
-class OtherCosine(Metric):
-    name, format, higher_is_better, summary, panel = "other cos", ".3f", False, True, "cos"
+class Cosine(Distance):
+    name, higher_is_closer, sampled, summary = "cos", True, False, True
 
-    def compute(self, queries):
-        return queries.measures["other cos"].mean().item()
-
-
-# Manhattan (L1) distance.
-class OwnManhattan(Metric):
-    name, format, higher_is_better, panel = "own manhattan", ".3f", False, "manhattan"
-
-    def compute(self, queries):
-        return queries.measures["own manhattan"].mean().item()
+    def between(self, queries, targets):
+        return queries @ targets.T
 
 
-class OtherManhattan(Metric):
-    name, format, panel = "other manhattan", ".3f", "manhattan"
+class Manhattan(Distance):
+    # L1. It takes a query x target x dimension array (cdist builds it whole on MPS), so it is made this many elements at a time.
+    name = "manhattan"
+    elements = 2**26
 
-    def compute(self, queries):
-        return queries.measures["other manhattan"].mean().item()
-
-
-# Euclidean (L2) distance.
-class OwnEuclidean(Metric):
-    name, format, higher_is_better, panel = "own euclidean", ".3f", False, "euclidean"
-
-    def compute(self, queries):
-        return queries.measures["own euclidean"].mean().item()
+    def between(self, queries, targets):
+        rows = max(1, self.elements // targets.numel())
+        return torch.cat([(queries[start:start + rows, None] - targets[None]).abs().sum(dim=2) for start in range(0, len(queries), rows)])
 
 
-class OtherEuclidean(Metric):
-    name, format, panel = "other euclidean", ".3f", "euclidean"
+class Euclidean(Distance):
+    # L2.
+    name = "euclidean"
 
-    def compute(self, queries):
-        return queries.measures["other euclidean"].mean().item()
-
-
-# Mahalanobis distance: Euclidean once the targets' covariance is the identity.
-class OwnMahalanobis(Metric):
-    name, format, higher_is_better, panel = "own mahalanobis", ".3f", False, "mahalanobis"
-
-    def compute(self, queries):
-        return queries.measures["own mahalanobis"].mean().item()
+    def between(self, queries, targets):
+        return torch.cdist(queries, targets)
 
 
-class OtherMahalanobis(Metric):
-    name, format, panel = "other mahalanobis", ".3f", "mahalanobis"
+class Mahalanobis(Distance):
+    # Euclidean once the targets' covariance is the identity.
+    name = "mahalanobis"
+    # Added to the targets' covariance, relative to its mean variance: unit vectors leave it singular.
+    ridge = 1e-3
 
-    def compute(self, queries):
-        return queries.measures["other mahalanobis"].mean().item()
+    def prepare(self, targets):
+        # The whitening matrix (Cholesky, worked out on the CPU in float64) and the whitened targets.
+        double = targets.cpu().double()
+        covariance = torch.cov(double.T).reshape(double.shape[1], double.shape[1])
+        covariance += self.ridge * covariance.diagonal().mean().clamp(min=1e-12) * torch.eye(len(covariance), dtype=covariance.dtype)
+        lower = torch.linalg.cholesky(covariance)
+        whitening = torch.linalg.solve_triangular(lower, torch.eye(len(lower), dtype=lower.dtype), upper=False).T.float().to(targets.device)
+        return whitening, targets @ whitening
+
+    def between(self, queries, prepared):
+        whitening, targets = prepared
+        return torch.cdist(queries @ whitening, targets)
 
 
 def class_precisions(queries):
