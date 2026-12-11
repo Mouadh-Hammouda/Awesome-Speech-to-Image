@@ -1,16 +1,8 @@
-# Python related
 __pycache__/
 .venv/
-
-# OS related
+.vscode/
 .DS_Store
 
-# Editor related
-.vscode/
-
-# Data related
-data/
-results/*
-
-# Training logs
-logs/
+/data/
+/results/archive/
+/results/*/checkpoint.pt

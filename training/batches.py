@@ -4,7 +4,7 @@ import random
 
 import torch
 
-from data_processing.modality import MODALITIES
+from dataset.modality import MODALITIES
 
 
 class Owner:
@@ -39,13 +39,15 @@ class Batch:
         return Owner(self.data, first, self.indices(first), second, self.indices(second), device=device)
 
 
-def epoch_batches(setup, data):
+def epoch_batches(setup, data, image_count=None):
     # Every full batch of an epoch, by Setup.batch: "images" gives each image one random row, "images, all rows" all its
-    # rows, and "rows" gives each row its image, so an image is in the batch once per row.
+    # rows, and "rows" gives each row its image, so an image is in the batch once per row. image_count keeps to the first images.
     if setup.batch == "rows":
         rows = torch.randperm(data.count("text"))
+        if image_count is not None:
+            rows = rows[data.caption_images[rows] < image_count]
         return [Batch(data, data.caption_images[batch], batch) for batch in rows.split(setup.batch_size) if len(batch) == setup.batch_size]
-    images = torch.randperm(data.count("image"))
+    images = torch.randperm(data.count("image") if image_count is None else min(image_count, data.count("image")))
     batches = [batch for batch in images.split(setup.batch_size) if len(batch) == setup.batch_size]
     if setup.batch == "images":
         return [Batch(data, batch, torch.tensor([random.choice(data.image_rows[image]) for image in batch.tolist()])) for batch in batches]

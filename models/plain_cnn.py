@@ -1,15 +1,9 @@
-import sys
-from pathlib import Path
-
-# Allow direct execution from the repository root: python3 models/plain_cnn.py.
-if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint_sequential
 
-from common import EMBEDDING_SIZE, IMAGE_SIZE
+from dataset.layout import EMBEDDING_SIZE
+from dataset.images import IMAGE_SIZE
 
 
 class ImageEncoderCNN(nn.Module):
@@ -60,9 +54,3 @@ class ImageEncoderCNN(nn.Module):
             "output": EMBEDDING_SIZE,
             "parameters": sum(p.numel() for p in self.parameters()),
         }
-
-
-if __name__ == "__main__":
-    from torchsummary import summary
-
-    summary(ImageEncoderCNN(), (3, IMAGE_SIZE, IMAGE_SIZE), device="cpu")

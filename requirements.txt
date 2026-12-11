@@ -9,4 +9,3 @@ matplotlib
 scikit-learn
 tqdm
 sounddevice
-pytest

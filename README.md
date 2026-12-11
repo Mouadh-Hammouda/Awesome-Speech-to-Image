@@ -1,3 +1,7 @@
+# Speech to Image
+
+Find images by speaking. An image CNN and an audio CNN are each trained to map into the same 256-d caption space, built from BGE-M3 caption vectors reduced with PCA. Because both land in that space, speech finds images even though the audio CNN never sees an image during training.
+
 ## Timeline
 
 ```mermaid
@@ -29,94 +33,104 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+Run every command from the repository root with the environment active.
+
 ## Data
 
-Run all commands from the repository root. Skip a step when its output already exists.
-
 ```shell
-python3 data_processing/download_raw_dataset.py       # images and audio into data/raw/
-python3 data_processing/generate_metadata.py          # data/{train,val}_meta.csv
-python3 data_processing/cache_images.py               # resized images
-python3 data_processing/extract_caption_features.py   # BGE-M3 caption vectors
-python3 data_processing/reduce_caption_features.py    # caption vectors reduced to 256-d (PCA)
-python3 data_processing/cache_audio.py                # log-mel spectrograms of the spoken captions
+python3 -m scripts.prepare                  # every step whose files are missing, in order
+python3 -m scripts.prepare cache_audio      # one step, even if its files exist
 ```
 
-## Run
+The steps, in order:
 
-Each model is trained by a setup in `training/setups/`. A setup plugs encoders together: where each one starts from, which are frozen, which pairs are trained against each other and with which loss, and what is reported. Train one with:
+1. `download_raw_dataset`: images and audio into `data/raw/`
+2. `generate_metadata`: `data/{train,val}_meta.csv`
+3. `cache_images`: resized images
+4. `extract_caption_features`: BGE-M3 caption vectors
+5. `reduce_caption_features`: caption vectors reduced to 256-d with PCA
+6. `cache_audio`: log-mel spectrograms of the spoken captions
 
-```shell
-source .venv/bin/activate
-python3 train.py image_to_caption                    # plain image CNN into the BGE-M3 caption space
-python3 train.py speech_to_caption                   # audio CNN into the same space, from spoken captions only
-python3 train.py speech_to_image                     # the two above together: nothing to train, only evaluates speech -> image
-python3 train.py speech_to_image_tuned               # the audio CNN fine-tuned against the frozen image CNN
-python3 train.py image_resnet                        # residual image CNN, trained like image_to_caption
-python3 train.py image_to_caption --classes CAT DOG  # on cat and dog images only, saved under cat_dog/
-```
+## Training
 
-The image CNN and the audio CNN both map into the same 256-d caption space, so speech finds images without the audio CNN ever seeing one. Both trained models are included, as `results/image_to_caption/model.pt` and `results/speech_to_caption/model.pt`, so training is only needed to replace them. A stopped run resumes from its last finished epoch when the same command is run again. Each run writes `training_metrics.csv`, `training_curves.png`, `run_config.json` and a confusion matrix next to its model. To try a new combination, copy a setup file and change it.
+Each model is trained by a setup in `setups/`. A setup plugs models together. It says where each model starts from, which models are frozen, which pairs are trained against each other with which loss, and what gets reported. To try a new combination, copy a setup file and change it.
 
 ```shell
-python3 retrieval/search_images_by_caption.py   # type a caption
-python3 retrieval/search_images_by_speech.py    # hold to talk
-python3 tools/plot_training.py [setup ...]      # training curves, and a comparison of several runs
-python3 tools/compare_runs.py                   # every run and its best val result
-python3 tools/image/debugging.py
-python3 tools/image/semantic_map.py
-python3 tools/image/pca_features.py
-python3 tools/speech/evaluate.py
-python3 tools/speech/nearest_captions.py
-python3 tools/speech/semantic_map.py
+python3 -m scripts.train image_to_caption                    # plain image CNN into the caption space
+python3 -m scripts.train speech_to_caption                   # audio CNN into the same space, from spoken captions only
+python3 -m scripts.train speech_to_image                     # the two above together: nothing to train, evaluates every search
+python3 -m scripts.train speech_to_image_tuned               # the audio CNN fine-tuned against the frozen image CNN
+python3 -m scripts.train image_resnet                        # residual image CNN, trained like image_to_caption
+python3 -m scripts.train image_to_caption --classes CAT DOG  # on cat and dog images only, saved under cat_dog/
+python3 -m scripts.evaluate <setup>                          # rewrites evaluation.csv from a saved model, without training
 ```
 
-Each search script and tool names the setup it uses in `MODEL_SETUP` at its top. To print an architecture, run e.g. `python3 models/plain_cnn.py` or `python3 models/audio_cnn.py`.
+If a run is stopped, running the same command again resumes it from its last finished epoch.
+
+## Results
+
+Each setup writes into `results/<setup>/`:
+
+| File | Contents |
+|---|---|
+| `model.pt` | The best model |
+| `evaluation.csv` | The best model's searches on val and on a train subset, with each trained pair's loss |
+| `training_metrics.csv` | Every epoch's metrics |
+| `training_curves.png` | Those metrics plotted |
+| `val_confusion_matrix.png` | Class confusion of the val search |
+| `run_config.json` | The setup the model was trained with |
+| `checkpoint.pt` | The last epoch, for resuming (not in git) |
+
+The repository includes the trained models, so you only need to train to replace them.
+
+## Search and tools
+
+```shell
+python3 -m scripts.search speech                          # hold to talk
+python3 -m scripts.search caption                         # type a caption
+python3 -m scripts.tools.plot_training [setup ...]        # training curves, and a comparison of several runs
+python3 -m scripts.tools.compare_runs                     # every run and its best val result
+python3 -m scripts.tools.semantic_map image               # captions and images in one 2-D map (or: speech)
+python3 -m scripts.tools.speech_evaluate                  # speech -> caption metrics per class
+python3 -m scripts.tools.nearest_captions
+python3 -m scripts.tools.image_debugging
+python3 -m scripts.tools.pca_features
+python3 -m scripts.tools.architecture plain_cnn           # a model's layers (or: image_resnet, audio_cnn)
+```
+
+Each search script and tool names the setup it uses in a constant at the top of the file.
 
 ## Code layout
 
 ```text
-train.py                               Trains one setup: python3 train.py <setup>
-common.py                              Shared settings, paths, and helpers
-models/
-    encoders.py                        Every encoder architecture, by name
-    plain_cnn.py                       Image CNN
-    image_resnet.py                    Residual image CNN
-    audio_cnn.py                       Audio CNN
-    caption_text_encoder.py            Frozen BGE-M3 caption encoder, and its stored vectors as a setup's text encoder
-data_processing/
-    download_raw_dataset.py            Dataset downloader
-    generate_metadata.py               Metadata preparation
-    cache_images.py                    Image cache
-    cache_audio.py                     Spectrogram cache
-    extract_caption_features.py        Caption vectors
-    reduce_caption_features.py         PCA to 256-d
-    layout.py                          The name of every prepared data file, under one data root
-    dataset.py                         One split: images, caption vectors, and spoken captions, loaded when first used
-    caption_data.py                    Classes of an image, from its captions
-    audio_data.py                      Log-mel extraction, padding, and speech augmentation
-    augment.py                         Image resizing and augmentation
+models/                    One file per model
+    plain_cnn.py           Image CNN
+    image_resnet.py        Residual image CNN
+    audio_cnn.py           Audio CNN
+    bge_m3.py              Frozen BGE-M3 caption encoder, and its stored vectors as a setup's text model
+dataset/
+    layout.py              Every prepared data file and the steps that make it
+    split.py               One split: images, caption vectors and spoken captions, loaded on first use
+    classes.py             The classes, and the classes of an image from its captions
+    audio.py               Log-mel extraction, padding and speech augmentation
+    images.py              Image resizing and augmentation
+    modality.py            How each modality is loaded, prepared and encoded
 training/
-    setup.py                           Encoder, Pair, and Setup: the pieces a setup is made of
-    setups/                            One file per trained model
-    model.py                           A setup's encoders together; loads trained models back
-    batches.py                         An epoch's batches, and which inputs are each other's own
-    trainer.py                         Training loop, model selection, logging, checkpoint resume
-    losses.py                          Contrastive loss and learnable temperature
-    evaluation.py                      Search metrics, for training and the tools: own targets, recall, class precision
-    console.py                         Progress bar of training
-    plots.py                           Training curves and confusion matrix plots
-retrieval/
-    image_index.py                     Images of a split as a trained encoder sees them, ranked against a query
-    speech_retrieval.py                Live speech from the microphone
-    search_images_by_caption.py        Caption search interface
-    search_images_by_speech.py         Hold-to-talk speech search interface
-    result_grid.py                     Result grid of the search windows
-tools/
-    plot_training.py                   Curves of one or more runs
-    compare_runs.py                    Table of every run
-    image/                             Diagnostics, semantic map, layer features
-    speech/                            Evaluation, nearest captions, semantic map
+    setup.py               Encoder, Pair and Setup: the pieces a setup is made of
+    model.py               A setup's models together, and loading a setup by name
+    batches.py             An epoch's batches
+    losses.py              Contrastive loss with a learnable temperature
+    trainer.py             Training loop, model selection, logging, checkpoint resume
+runs/
+    run.py                 A run's results folder, and the trained model loaded from it
+    evaluation.py          Search metrics: recall, MRR, class precision
+    plots.py               Training curves and confusion matrices
+search/                    Image index, microphone and result grid of the search windows
+setups/                    One file per setup
+scripts/
+    prepare/               The data steps
+    train.py               Trains one setup
+    evaluate.py            Evaluates a saved setup
+    search.py              The search windows
+    tools/                 Diagnostics of trained models and runs
 ```
-
-Dataset files remain in `data/`, and model checkpoints remain in `results/`, one folder per setup. Earlier experiments are kept in `results/archive/`.

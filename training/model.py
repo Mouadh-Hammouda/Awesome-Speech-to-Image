@@ -1,4 +1,4 @@
-"""A setup's encoders together, as built for training and search; training/run.py loads their weights."""
+"""A setup's encoders together, as built for training and search; runs/run.py loads their weights."""
 
 import contextlib
 import importlib
@@ -8,9 +8,9 @@ import torch
 import torch.nn as nn
 from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
-from common import get_device
-from data_processing.modality import MODALITIES
-from models.encoders import build_encoder
+import setups
+from models import build_encoder, get_device
+from dataset.modality import MODALITIES
 from training.losses import LearnableTemperature
 
 EVAL_BATCH_SIZE = 256
@@ -19,13 +19,13 @@ device = get_device()
 
 
 def load_setup(name):
-    # A setup is the SETUP in training/setups/<name>.py.
+    # A setup is the SETUP in setups/<name>.py.
     try:
-        return importlib.import_module(f"training.setups.{name}").SETUP
+        return importlib.import_module(f"setups.{name}").SETUP
     except ModuleNotFoundError as error:
-        if error.name != f"training.setups.{name}":
+        if error.name != f"setups.{name}":
             raise
-        names = sorted(path.stem for path in (Path(__file__).parent / "setups").glob("*.py") if path.stem != "__init__")
+        names = sorted(path.stem for path in Path(setups.__file__).parent.glob("*.py") if path.stem != "__init__")
         raise SystemExit(f"no setup called {name}; the setups are: {', '.join(names)}")
 
 
@@ -89,7 +89,7 @@ class Model(nn.Module):
         return self.encoders[modality]
 
     def embed(self, modality, inputs, training=False):
-        # Unit vectors of raw inputs from data_processing.dataset.Split.inputs, augmented in training when the encoder has an augment.
+        # Unit vectors of raw inputs from dataset.split.Split.inputs, augmented in training when the encoder has an augment.
         spec, kind = self.setup.encoders[modality], MODALITIES[modality]
         inputs = kind.to(inputs, device)
         encoder = self.encoders[modality] if training else self.evaluated(modality)

@@ -1,0 +1,99 @@
+{
+  "setup": "image_to_caption_continued",
+  "output": "results/image_to_caption",
+  "encoders": {
+    "image": {
+      "architecture": "plain_cnn",
+      "start": "results/archive/image_to_caption_35ep_diverged_e15/model.pt",
+      "frozen": false,
+      "learning_rate": 0.001,
+      "augment": "augment",
+      "precision": "float16"
+    },
+    "text": {
+      "architecture": "bge_m3",
+      "start": null,
+      "frozen": true,
+      "learning_rate": 0.001,
+      "augment": null,
+      "precision": null
+    }
+  },
+  "pairs": [
+    {
+      "first": "text",
+      "second": "image",
+      "symmetric": false,
+      "cosine_weight": 0.0,
+      "temperature": 0.042,
+      "learn_temperature": true
+    }
+  ],
+  "evaluate": [
+    [
+      "text",
+      "image"
+    ],
+    [
+      "image",
+      "text"
+    ]
+  ],
+  "epochs": 20,
+  "select": "R@1",
+  "patience": 5,
+  "batch": "images, all rows",
+  "batch_size": 256,
+  "weight_decay": 1.0,
+  "warmup_epochs": 1,
+  "ema_decay": 0.99,
+  "clip_norm": 5.0,
+  "train_eval_images": 2000,
+  "classes": null,
+  "seed": 53,
+  "architectures": {
+    "image": {
+      "name": "plain CNN, 4 blocks",
+      "blocks": "2 x (conv 3x3, batch norm, ReLU), max pool 2x2",
+      "convs per block": 2,
+      "channels": [
+        32,
+        64,
+        256,
+        512
+      ],
+      "head": "global average pooling, MLP 512 -> 1024 (batch norm, ReLU, dropout 0.5) -> 256, L2 norm",
+      "input": "128 x 128",
+      "output": 256,
+      "parameters": 5136544
+    },
+    "text": {
+      "name": "frozen BGE-M3, centred, PCA to 256-d",
+      "output": 256,
+      "parameters": 0
+    }
+  },
+  "best val": {
+    "epoch": 20,
+    "text->image": {
+      "R@1": 11.180000007152557,
+      "R@5": 31.83000087738037,
+      "R@10": 45.77000141143799,
+      "MRR": 0.221038356423378,
+      "median rank": 13.0,
+      "own cos": 0.24893330037593842,
+      "other cos": -0.001452754600904882,
+      "class P@10": 50.369827662195476
+    },
+    "image->text": {
+      "R@1": 8.801591396331787,
+      "R@5": 26.106414198875427,
+      "R@10": 37.09597289562225,
+      "MRR": 0.17832142114639282,
+      "median rank": 20.0,
+      "own cos": 0.2982712984085083,
+      "other cos": -0.00145275320392102,
+      "class P@10": 47.10341500384467
+    }
+  }
+}

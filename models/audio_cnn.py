@@ -1,15 +1,9 @@
-import sys
-from pathlib import Path
-
-# Allow direct execution from the repository root: python3 models/audio_cnn.py.
-if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from common import EMBEDDING_SIZE, N_MELS
+from dataset.layout import EMBEDDING_SIZE
+from dataset.audio import N_MELS
 
 
 def normalise(mels, lengths):
@@ -62,19 +56,3 @@ class AudioEncoderCNN(nn.Module):
             "output": EMBEDDING_SIZE,
             "parameters": sum(p.numel() for p in self.parameters()),
         }
-
-
-if __name__ == "__main__":
-    from torchsummary import summary
-
-    class OneInput(nn.Module):
-        # summary passes one input, so the lengths are filled in here.
-        def __init__(self):
-            super().__init__()
-            self.model = AudioEncoderCNN()
-
-        def forward(self, mels):
-            return self.model(mels, torch.full((len(mels),), mels.shape[-1]))
-
-    # 300 frames = about 3 s of speech.
-    summary(OneInput(), (N_MELS, 300), device="cpu")

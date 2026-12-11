@@ -1,0 +1,101 @@
+{
+  "setup": "image_resnet",
+  "output": "results/image_resnet",
+  "encoders": {
+    "image": {
+      "architecture": "image_resnet",
+      "start": null,
+      "frozen": false,
+      "learning_rate": 0.002,
+      "augment": "augment",
+      "precision": "float16"
+    },
+    "text": {
+      "architecture": "bge_m3",
+      "start": null,
+      "frozen": true,
+      "learning_rate": 0.001,
+      "augment": null,
+      "precision": null
+    }
+  },
+  "pairs": [
+    {
+      "first": "text",
+      "second": "image",
+      "symmetric": false,
+      "cosine_weight": 0.0,
+      "temperature": 0.07,
+      "learn_temperature": true
+    }
+  ],
+  "evaluate": [
+    [
+      "text",
+      "image"
+    ],
+    [
+      "image",
+      "text"
+    ]
+  ],
+  "epochs": 80,
+  "select": "R@1",
+  "patience": 10,
+  "batch": "images, all rows",
+  "batch_size": 256,
+  "weight_decay": 1.0,
+  "warmup_epochs": 2,
+  "ema_decay": 0.99,
+  "clip_norm": 5.0,
+  "train_eval_images": 2000,
+  "classes": null,
+  "seed": 53,
+  "architectures": {
+    "image": {
+      "name": "residual CNN, 8 blocks",
+      "channels": [
+        64,
+        64,
+        128,
+        128,
+        256,
+        256,
+        512,
+        512
+      ],
+      "head": "global average pooling, dropout 0.2, linear 512 -> 256, L2 norm",
+      "input": "128 x 128",
+      "output": 256,
+      "parameters": 11317792
+    },
+    "text": {
+      "name": "frozen BGE-M3, centred, PCA to 256-d",
+      "output": 256,
+      "parameters": 0
+    }
+  },
+  "best val": {
+    "epoch": 68,
+    "text->image": {
+      "R@1": 12.770000100135803,
+      "R@5": 35.269999504089355,
+      "R@10": 49.480000138282776,
+      "MRR": 0.24153511226177216,
+      "median rank": 11.0,
+      "own cos": 0.22127665579319,
+      "other cos": -0.006094435695558786,
+      "class P@10": 49.32658246585301
+    },
+    "image->text": {
+      "R@1": 12.779711186885834,
+      "R@5": 32.720038294792175,
+      "R@10": 45.54947912693024,
+      "MRR": 0.23064476251602173,
+      "median rank": 13.0,
+      "own cos": 0.2691888213157654,
+      "other cos": -0.006094434764236212,
+      "class P@10": 49.73757522446768
+    }
+  }
+}

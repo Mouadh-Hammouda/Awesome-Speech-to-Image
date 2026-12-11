@@ -1,4 +1,4 @@
-"""The pieces a training setup in training/setups/ is plugged together from."""
+"""The pieces a training setup in setups/ is plugged together from."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -10,7 +10,7 @@ SELECTIONS = ("R@1", "R@5", "R@10", "median rank")
 
 @dataclass
 class Encoder:
-    # A name from models.encoders.ARCHITECTURES.
+    # A name from models.ARCHITECTURES.
     architecture: str
     # A model.pt to load this encoder's weights from: one that holds "<modality>_encoder", or one saved by the earlier
     # one-script-per-model training, which holds a single encoder as "model". None starts from random weights.
@@ -46,7 +46,7 @@ class Setup:
     output: Path
     # One encoder per modality, keyed "audio", "image", or "text". The key is also its name in the saved files.
     encoders: dict[str, Encoder]
-    # No pairs trains nothing: python3 train.py <setup> then only evaluates the encoders as they start.
+    # No pairs trains nothing: python3 -m scripts.train <setup> then only evaluates the encoders as they start.
     pairs: list[Pair]
     # (query, target) searches reported every epoch; the first one picks the best model.
     evaluate: list[tuple[str, str]]
@@ -70,7 +70,7 @@ class Setup:
     clip_norm: float | None = None
     # Also evaluated every epoch on this many train images (and their rows), to show overfitting; None skips it.
     train_eval_images: int | None = 2000
-    # Names from common.CLASSES to train and validate on, e.g. ("CAT", "DOG"); None uses every image.
+    # Names from dataset.classes.CLASSES to train and validate on, e.g. ("CAT", "DOG"); None uses every image.
     classes: tuple[str, ...] | None = None
     seed: int = 53
 
