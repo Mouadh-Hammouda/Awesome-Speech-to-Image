@@ -67,6 +67,22 @@ python3 -m scripts.evaluate <setup>                          # rewrites evaluati
 
 If a run is stopped, running the same command again resumes it from its last finished epoch.
 
+## Tuning
+
+A setup file can also hold a `TUNE(trial, setup)` that returns the setup with values picked by [Optuna](https://optuna.org), as `setups/image_test.py` does. Then:
+
+```shell
+python3 -m scripts.tune image_test --trials 20
+```
+
+Each trial is an ordinary run in `results/<setup>/tuning/trial_<n>/`, scored by the setup's `select` metric. A trial that falls behind the others at the same epoch is stopped early. The study is kept in `tuning/study.db`, so running the command again adds trials to it, and the end prints the best trials and their values. Put the values you want to keep into a setup file.
+
+```shell
+python3 -m scripts.tune image_test --dashboard    # the study in the browser at http://localhost:8080, also while it runs
+```
+
+The dashboard shows each trial's values and curve, how each setting relates to the score, and which settings matter most.
+
 ## Results
 
 Each setup writes into `results/<setup>/`:
@@ -105,6 +121,8 @@ Each search script and tool names the setup it uses in a constant at the top of 
 Everything you edit is at the top level. `core/` is the machinery and should not need changing.
 
 - **New setup:** copy a file in `setups/` and change it. The options of `Setup`, `Encoder` and `Pair` are documented in `setups/__init__.py`. Train it with `python3 -m scripts.train <file name>`.
+- **Tune a setup:** add a `TUNE(trial, setup)` to its file, like the one in `setups/image_test.py`, and run `python3 -m scripts.tune <file name>`.
+- **Tune a model's shape:** give the model's class arguments, like `plain_cnn`'s `channels`, `convs_per_block`, `head` and `dropout`, and set them from a setup's `Encoder(options=...)`, by hand or in `TUNE`.
 - **New model:** add a file to `models/` with an `nn.Module` that returns `EMBEDDING_SIZE`-d vectors. Then add one line to `ARCHITECTURES` in `models/__init__.py` and name it in a setup's `Encoder`.
 - **New metric:** compute it in `search_metrics` in `metrics.py` and add its name to `NAMES`. It is then logged, printed, plotted, computed per class and usable as a setup's `select`. If needed, give it a `FORMATS` entry or put it in `LOWER_IS_BETTER`.
 - **New distance:** one function and one `DISTANCES` entry in `metrics.py`, logged as "own" and "other".
@@ -120,6 +138,7 @@ augmentations.py           Image and speech training augmentations
 scripts/
     prepare/               The data steps
     train.py               Trains one setup
+    tune.py                Searches a setup's settings with Optuna
     evaluate.py            Evaluates a saved setup
     search.py              The search windows
     tools/                 Diagnostics of trained models and runs

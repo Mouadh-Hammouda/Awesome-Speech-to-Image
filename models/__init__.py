@@ -13,6 +13,6 @@ ARCHITECTURES = {
 }
 
 
-def build_encoder(architecture):
-    return ARCHITECTURES[architecture]()
+def build_encoder(architecture, options=None):
+    return ARCHITECTURES[architecture](**(options or {}))
 

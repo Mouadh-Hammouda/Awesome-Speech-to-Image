@@ -9,3 +9,5 @@ matplotlib
 scikit-learn
 tqdm
 sounddevice
+optuna
+optuna-dashboard

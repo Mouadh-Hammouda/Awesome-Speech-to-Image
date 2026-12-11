@@ -165,7 +165,9 @@ def build_optimizer(model, steps_per_epoch):
     return optimizer, torch.optim.lr_scheduler.LambdaLR(optimizer, factor)
 
 
-def train(setup, name):
+def train(setup, name, on_epoch=None):
+    # Returns the best selection score (higher is better). on_epoch(epoch, score), if given, is called after each epoch
+    # and may raise to stop the run, as scripts.tune does to prune a trial that falls behind.
     torch.manual_seed(setup.seed)
     random.seed(setup.seed)
     run = Run(setup, name, setup.classes)
@@ -188,7 +190,7 @@ def train(setup, name):
         print_table(results)
         print(f"\nwrote {run.write_evaluation(results)}")
         print(f"nothing to train in {name}: search with it straight away, e.g. python3 -m scripts.search speech")
-        return
+        return selection_score(setup, results["val"])
 
     if setup.ema_decay is not None:
         model.keep_average(setup.ema_decay)
@@ -237,6 +239,8 @@ def train(setup, name):
                 run.save_best(model, epoch, results)
                 display.write(f"saved best model to {run.model_file} ({describe_score(setup, best_score)})")
             run.save_checkpoint(model, optimizer, scheduler, scaler, epoch, best_score, best_epoch)
+            if on_epoch is not None:
+                on_epoch(epoch, score)
 
     # Confusion matrix of the first search, by the saved best model.
     run.load_best(model)
@@ -248,3 +252,4 @@ def train(setup, name):
     print_table(results)
     run.write_evaluation(results)
     print(f"\nBest epoch {best_epoch}: {describe_score(setup, best_score)}, saved to {run.model_file}; curves, confusion matrix and evaluation.csv in {run.folder}/")
+    return best_score

@@ -2,7 +2,7 @@
 trains it. To try something new, copy a setup file and change it."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from metrics import NAMES
@@ -24,6 +24,8 @@ class Encoder:
     augment: Callable | None = None
     # Mixed precision on CUDA, "float16" or "bfloat16"; None, and any other device, trains in float32.
     precision: str | None = None
+    # Arguments for the architecture's class, e.g. {"channels": (32, 64, 128), "head": 512} for plain_cnn; empty builds its default.
+    options: dict = field(default_factory=dict)
 
 
 @dataclass

@@ -29,7 +29,12 @@ def describe_setup(setup):
         if isinstance(value, (list, tuple)):
             return [plain(item) for item in value]
         return value if isinstance(value, (int, float, str, bool, type(None))) else str(value)
-    return plain(dataclasses.asdict(setup))
+    described = plain(dataclasses.asdict(setup))
+    # An encoder without options is described as before they existed, so older checkpoints still resume.
+    for encoder in described["encoders"].values():
+        if not encoder["options"]:
+            del encoder["options"]
+    return described
 
 
 def encoder_weights(checkpoint, modality, file):

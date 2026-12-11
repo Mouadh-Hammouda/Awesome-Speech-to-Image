@@ -40,12 +40,20 @@ def autocast(precision):
     return torch.autocast("cuda", dtype=getattr(torch, precision))
 
 
+def warmed_up_average(decay):
+    # A moving average whose decay grows with the steps averaged, (1 + steps) / (10 + steps), up to decay. A fixed decay
+    # keeps the random start in the average for about 1 / (1 - decay) steps: 0.999 left a 450-step run at chance.
+    def update(averaged, current, steps):
+        get_ema_multi_avg_fn(min(decay, (1 + steps.item()) / (10 + steps.item())))(averaged, current, steps)
+    return update
+
+
 class Model(nn.Module):
     # The encoders keyed by modality, the learned temperatures of the pairs, and, when the setup keeps one, the moving average.
     def __init__(self, setup):
         super().__init__()
         self.setup = setup
-        self.encoders = nn.ModuleDict({modality: build_encoder(spec.architecture) for modality, spec in setup.encoders.items()})
+        self.encoders = nn.ModuleDict({modality: build_encoder(spec.architecture, spec.options) for modality, spec in setup.encoders.items()})
         self.temperatures = nn.ModuleDict({pair_name(pair): LearnableTemperature(pair.temperature) for pair in setup.pairs})
         for modality in self.frozen():
             self.encoders[modality].requires_grad_(False)
@@ -63,7 +71,7 @@ class Model(nn.Module):
         return [modality for modality, spec in self.setup.encoders.items() if not spec.frozen and any(True for _ in self.encoders[modality].parameters())]
 
     def keep_average(self, decay):
-        self.ema = nn.ModuleDict({modality: AveragedModel(self.encoders[modality], multi_avg_fn=get_ema_multi_avg_fn(decay), use_buffers=True) for modality in self.trained()})
+        self.ema = nn.ModuleDict({modality: AveragedModel(self.encoders[modality], multi_avg_fn=warmed_up_average(decay), use_buffers=True) for modality in self.trained()})
 
     def update_average(self):
         if self.ema is not None:
