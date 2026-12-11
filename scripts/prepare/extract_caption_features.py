@@ -4,8 +4,8 @@ import time
 
 import numpy as np
 import torch
-from dataset.layout import Layout, METADATA, SPLITS, require
-from models import get_device
+from core.dataset.layout import Layout, METADATA, SPLITS, require
+from core.device import get_device
 from scripts.prepare import print_progress
 from models.bge_m3 import MEAN_FILE, CaptionTextEncoder, centre
 

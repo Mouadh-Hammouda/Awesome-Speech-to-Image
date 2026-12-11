@@ -6,11 +6,11 @@ import random
 import matplotlib.pyplot as plt
 import torch
 from matplotlib.widgets import Button, RadioButtons, TextBox
-from dataset.audio import HOP_LENGTH, MAX_FRAMES, SAMPLE_RATE
-from runs.run import load_trained
-from search.image_index import ImageIndex
-from search.microphone import Recorder, trim_silence
-from search.result_grid import make_window, set_status, show_results
+from core.dataset.audio import HOP_LENGTH, MAX_FRAMES, SAMPLE_RATE
+from core.runs.run import load_trained
+from core.search.image_index import ImageIndex
+from core.search.microphone import Recorder, trim_silence
+from core.search.result_grid import make_window, set_status, show_results
 
 # The training setup to search by speech with: any with an audio and an image encoder, e.g. speech_to_image_tuned.
 SPEECH_SETUP = "speech_to_image"

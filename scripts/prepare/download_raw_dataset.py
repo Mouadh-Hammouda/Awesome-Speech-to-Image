@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from scripts.prepare import print_progress
-from dataset.layout import Layout
+from core.dataset.layout import Layout
 
 SPOKENCOCO_URL = "https://data.csail.mit.edu/placesaudio/SpokenCOCO.tar.gz"
 COCO_IMAGES_URL = "http://images.cocodataset.org"

@@ -4,8 +4,8 @@ With none, every run under results/; with several, also one comparison plot."""
 import sys
 from pathlib import Path
 
-from runs.plots import plot_run, plot_runs
-from runs.run import RESULTS_DIR, Results, runs
+from core.runs.plots import plot_run, plot_runs
+from core.runs.run import RESULTS_DIR, Results, runs
 
 
 def run_folders(names):

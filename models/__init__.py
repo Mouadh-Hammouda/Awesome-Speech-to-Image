@@ -1,6 +1,4 @@
-"""Every encoder architecture, by the name a training setup refers to it with, and the device they run on."""
-
-import torch
+"""Every encoder architecture, by the name a setup's Encoder refers to it with. A new model is one file here and one line in ARCHITECTURES."""
 
 from models.audio_cnn import AudioEncoderCNN
 from models.bge_m3 import CaptionVectors
@@ -18,10 +16,3 @@ ARCHITECTURES = {
 def build_encoder(architecture):
     return ARCHITECTURES[architecture]()
 
-
-def get_device():
-    if torch.cuda.is_available():
-        return torch.device("cuda")
-    if torch.backends.mps.is_available():
-        return torch.device("mps")
-    return torch.device("cpu")

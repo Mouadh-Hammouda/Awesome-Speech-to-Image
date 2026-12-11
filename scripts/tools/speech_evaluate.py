@@ -1,8 +1,9 @@
 import torch
-from runs.plots import plot_confusion
-from runs.evaluation import Search, embed
-from runs.metrics import CLASS_NAMES, NOT_AVERAGED, PRECISION_K, print_table
-from runs.run import load_trained
+from core.runs.plots import plot_confusion
+from core.runs.evaluation import Search, embed
+from metrics import NOT_AVERAGED, PRECISION_K
+from core.runs.report import CLASS_NAMES, print_table
+from core.runs.run import load_trained
 
 SPLIT = "val"
 # The training setup whose audio encoder to look at, e.g. speech_to_image_tuned.

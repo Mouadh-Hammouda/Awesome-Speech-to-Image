@@ -5,8 +5,8 @@ from multiprocessing import Pool
 import numpy as np
 import soundfile
 import torch
-from dataset.audio import HOP_LENGTH, MAX_FRAMES, N_MELS, SAMPLE_RATE, log_mel
-from dataset.layout import Layout, METADATA, SPLITS, require
+from core.dataset.audio import HOP_LENGTH, MAX_FRAMES, N_MELS, SAMPLE_RATE, log_mel
+from core.dataset.layout import Layout, METADATA, SPLITS, require
 from scripts.prepare import print_progress
 
 LAYOUT = Layout()

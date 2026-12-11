@@ -94,45 +94,38 @@ python3 -m scripts.tools.compare_runs                     # every run and its be
 python3 -m scripts.tools.semantic_map image               # captions and images in one 2-D map (or: speech)
 python3 -m scripts.tools.speech_evaluate                  # speech -> caption metrics per class
 python3 -m scripts.tools.nearest_captions
-python3 -m scripts.tools.image_debugging
 python3 -m scripts.tools.pca_features
 python3 -m scripts.tools.architecture plain_cnn           # a model's layers (or: image_resnet, audio_cnn)
 ```
 
 Each search script and tool names the setup it uses in a constant at the top of the file.
 
+## Make an experiment
+
+Everything you edit is at the top level. `core/` is the machinery and should not need changing.
+
+- **New setup:** copy a file in `setups/` and change it. The options of `Setup`, `Encoder` and `Pair` are documented in `setups/__init__.py`. Train it with `python3 -m scripts.train <file name>`.
+- **New model:** add a file to `models/` with an `nn.Module` that returns `EMBEDDING_SIZE`-d vectors. Then add one line to `ARCHITECTURES` in `models/__init__.py` and name it in a setup's `Encoder`.
+- **New metric:** compute it in `search_metrics` in `metrics.py` and add its name to `NAMES`. It is then logged, printed, plotted, computed per class and usable as a setup's `select`. If needed, give it a `FORMATS` entry or put it in `LOWER_IS_BETTER`.
+- **New distance:** one function and one `DISTANCES` entry in `metrics.py`, logged as "own" and "other".
+- **New augmentation:** a function in `augmentations.py`, named as an `Encoder`'s `augment`.
+
 ## Code layout
 
 ```text
-models/                    One file per model
-    plain_cnn.py           Image CNN
-    image_resnet.py        Residual image CNN
-    audio_cnn.py           Audio CNN
-    bge_m3.py              Frozen BGE-M3 caption encoder, and its stored vectors as a setup's text model
-dataset/
-    layout.py              Every prepared data file and the steps that make it
-    split.py               One split: images, caption vectors and spoken captions, loaded on first use
-    classes.py             The classes, and the classes of an image from its captions
-    audio.py               Log-mel extraction, padding and speech augmentation
-    images.py              Image resizing and augmentation
-    modality.py            How each modality is loaded, prepared and encoded
-training/
-    setup.py               Encoder, Pair and Setup: the pieces a setup is made of
-    model.py               A setup's models together, and loading a setup by name
-    batches.py             An epoch's batches
-    losses.py              Contrastive loss with a learnable temperature
-    trainer.py             Training loop, model selection, logging, checkpoint resume
-runs/
-    run.py                 A run's results folder, and the trained model loaded from it
-    metrics.py             Every metric, declared once: add one there and it is logged, printed, plotted and selectable, overall and per class
-    evaluation.py          Scoring a search and computing the metrics over its queries
-    plots.py               Training curves and confusion matrices
-search/                    Image index, microphone and result grid of the search windows
-setups/                    One file per setup
+setups/                    One file per training setup; __init__.py holds the pieces they are made of
+models/                    One file per model, and ARCHITECTURES naming them
+metrics.py                 Every metric and distance
+augmentations.py           Image and speech training augmentations
 scripts/
     prepare/               The data steps
     train.py               Trains one setup
     evaluate.py            Evaluates a saved setup
     search.py              The search windows
     tools/                 Diagnostics of trained models and runs
+core/                      The machinery
+    dataset/               Prepared data files, splits, classes, and how each modality is loaded and encoded
+    training/              Setups' models together, batches, the contrastive loss, and the training loop
+    runs/                  Results folders, evaluation, metric tables and plots
+    search/                Image index, microphone and result grid of the search windows
 ```

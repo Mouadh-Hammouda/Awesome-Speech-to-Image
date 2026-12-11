@@ -4,9 +4,9 @@ import torch
 import torch.nn.functional as F
 from PIL import Image
 
-from dataset.images import IMAGE_SIZE
-from training.model import device
-from runs.run import load_trained
+from core.dataset.images import IMAGE_SIZE
+from core.training.model import device
+from core.runs.run import load_trained
 
 # The training setup whose image encoder to look inside.
 MODEL_SETUP = "image_to_caption"

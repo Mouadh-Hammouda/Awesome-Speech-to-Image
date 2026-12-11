@@ -1,0 +1,95 @@
+"""The search metrics, and the distances between a query and its targets, computed for every search overall and per class.
+
+To add a metric: compute it in search_metrics and add its name to NAMES. It is then logged, printed, plotted and can be a
+setup's select. Give it a FORMATS entry if ".3f" does not suit it, and add it to LOWER_IS_BETTER if lower is better.
+A new distance is one function and one DISTANCES entry."""
+
+import math
+from typing import Callable, NamedTuple
+
+import torch
+
+PRECISION_K = 10
+# People are in too many images to be informative: their own class precision is reported, but not averaged in.
+NOT_AVERAGED = {"PEOPLE"}
+
+
+def cosine(targets):
+    return lambda queries: queries @ targets.T
+
+
+def euclidean(targets):
+    return lambda queries: torch.cdist(queries, targets)
+
+
+def manhattan(targets):
+    # L1. cdist builds a whole query x target x dimension array on MPS, so it is made about 2**26 elements at a time.
+    rows = max(1, 2**26 // targets.numel())
+    return lambda queries: torch.cat([(queries[start:start + rows, None] - targets[None]).abs().sum(dim=2) for start in range(0, len(queries), rows)])
+
+
+def mahalanobis(targets, ridge=1e-3):
+    # Euclidean once the targets' covariance is the identity. The ridge, relative to the mean variance, keeps the
+    # covariance of unit vectors invertible; the Cholesky is worked out on the CPU in float64.
+    double = targets.cpu().double()
+    covariance = torch.cov(double.T).reshape(double.shape[1], double.shape[1])
+    covariance += ridge * covariance.diagonal().mean().clamp(min=1e-12) * torch.eye(len(covariance), dtype=covariance.dtype)
+    lower = torch.linalg.cholesky(covariance)
+    whitening = torch.linalg.solve_triangular(lower, torch.eye(len(lower), dtype=lower.dtype), upper=False).T.float().to(targets.device)
+    whitened = targets @ whitening
+    return lambda queries: torch.cdist(queries @ whitening, whitened)
+
+
+class Distance(NamedTuple):
+    # How far a query is from a target, logged as "own <name>" (to its closest own target) and "other <name>" (the mean to
+    # every other target). measure(targets) gives a function from queries to their queries x targets values.
+    name: str
+    measure: Callable
+    higher_is_closer: bool = False
+    # Taken on an evenly spaced sample of queries only (evaluation.DISTANCE_QUERIES).
+    sampled: bool = True
+    # Computed after every training epoch; a slow one only for the final evaluation.
+    per_epoch: bool = True
+
+
+DISTANCES = [
+    Distance("cos", cosine, higher_is_closer=True, sampled=False),
+    # About 45 s an epoch for image_to_caption on an M1; the others take about 1 s.
+    Distance("manhattan", manhattan, per_epoch=False),
+    Distance("euclidean", euclidean),
+    Distance("mahalanobis", mahalanobis),
+]
+
+
+def search_metrics(rank, top, classes, target_classes, class_indices, distances):
+    # The metrics of some queries: rank of each one's best own target (1 when nothing scores higher), its top PRECISION_K
+    # targets, its classes (query x class, bool), the classes its class precision is averaged over, and per distance metric
+    # ("own cos", ...) its values.
+    metrics = {
+        "R@1": 100.0 * (rank <= 1).float().mean().item(),
+        "R@5": 100.0 * (rank <= 5).float().mean().item(),
+        "R@10": 100.0 * (rank <= 10).float().mean().item(),
+        "MRR": (1.0 / rank).mean().item(),
+        "median rank": rank.float().median().item(),
+        **{name: values.mean().item() for name, values in distances.items()},
+    }
+    # Per class: the share of its queries' top PRECISION_K targets that have the class too, and that over chance.
+    top_share = target_classes[top].float().mean(dim=1)
+    chance = target_classes.float().mean(dim=0)
+    precisions = {index: top_share[classes[:, index], index].mean().item() for index in class_indices if classes[:, index].any()}
+    lifts = [precision / chance[index].item() for index, precision in precisions.items() if chance[index] > 0]
+    metrics[f"class P@{PRECISION_K}"] = 100.0 * sum(precisions.values()) / len(precisions) if precisions else math.nan
+    metrics[f"class lift@{PRECISION_K}"] = sum(lifts) / len(lifts) if lifts else math.nan
+    metrics["queries"] = len(rank)
+    return metrics
+
+
+# Every metric search_metrics computes.
+NAMES = ["R@1", "R@5", "R@10", "MRR", "median rank", *(f"{side} {distance.name}" for distance in DISTANCES for side in ("own", "other")),
+         f"class P@{PRECISION_K}", f"class lift@{PRECISION_K}", "queries"]
+# Shown with .3f unless given here.
+FORMATS = {"R@1": ".1f", "R@5": ".1f", "R@10": ".1f", f"class P@{PRECISION_K}": ".1f", f"class lift@{PRECISION_K}": ".2f", "median rank": ".0f", "queries": ".0f"}
+# Higher is better unless listed here.
+LOWER_IS_BETTER = {"median rank"}
+# The metrics printed every epoch and in compare_runs.
+SUMMARY = ["R@1", "R@5", "R@10", "MRR", "median rank", "own cos", "other cos", f"class P@{PRECISION_K}"]

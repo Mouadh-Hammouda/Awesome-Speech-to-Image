@@ -5,34 +5,31 @@ import math
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 
-from runs.metrics import CLASS_NAMES, find, key, panels as metric_panels
+from metrics import FORMATS
+from core.runs.report import CLASS_NAMES, PANELS, higher_is_better, key
+from core.runs.run import column
 
 STYLES = ("-", "--", ":", "-.")
 COLUMNS = 5
 
 
-def series(results, search, metric):
-    return results.get(search, {}).get(metric)
-
-
-def panels(history, select):
-    # (title, [(values, label)]) of every panel, from what the run logged; values is None for anything it did not log.
-    # A metric panel shows each val search, or, when it holds several metrics (own and other), each of the first search's.
-    val, train = history.results.get("val", {}), history.results.get("train", {})
-    names = history.searches()
+def panels(history, names, select):
+    # (title, [(values, label)]) of every panel, from a run's history and its val search names; values is None for anything
+    # it did not log. A metric panel shows each val search, or, when it holds several metrics (own and other), each of the first search's.
     first = names[0]
     metrics = []
-    for title, members in metric_panels().items():
+    for title, members in PANELS.items():
         if len(members) == 1:
-            metrics.append((f"{title}, val", [(series(val, name, members[0]), name) for name in names]))
+            metrics.append((f"{title}, val", [(history.get(column("val", name, members[0])), name) for name in names]))
         else:
-            metrics.append((f"{first} {title}, val", [(series(val, first, member), member) for member in members]))
+            metrics.append((f"{first} {title}, val", [(history.get(column("val", first, member)), member) for member in members]))
+    temperatures = {name.removeprefix("temperature "): values for name, values in history.items() if name.startswith("temperature ")}
     return [
-        ("loss", [(history.loss, "train (augmented)"), (history.val_loss, "val")]),
-        (f"{first} {select}", [(series(val, first, select), "val"), (series(train, first, select), "train (subset)")]),
+        ("loss", [(history.get("loss"), "train (augmented)"), (history.get("val loss"), "val")]),
+        (f"{first} {select}", [(history.get(column("val", first, select)), "val"), (history.get(column("train", first, select)), "train (subset)")]),
         *metrics,
-        ("learned temperature", [(values, pair) for pair, values in history.temperatures.items()]),
-        ("learning rate", [(history.lr, "learning rate")]),
+        ("learned temperature", [(values, pair) for pair, values in temperatures.items()]),
+        ("learning rate", [(history.get("lr"), "learning rate")]),
     ]
 
 
@@ -54,16 +51,17 @@ def finish(axes, titles, legend):
 
 
 def plot_runs(runs, output_file):
-    # runs are runs.run.Results. One run gets a colour per line; several get a colour per run, with line styles telling the curves apart.
+    # runs are core.runs.run.Results. One run gets a colour per line; several get a colour per run, with line styles telling the curves apart.
     histories = [(run, run.history()) for run in runs]
     histories = [(run, history) for run, history in histories if history is not None]
     if not histories:
         return
     select = histories[0][0].config().get("select", "R@1")
-    titles = [title for title, _ in panels(histories[0][1], select)]
+    titles = [title for title, _ in panels(histories[0][1], histories[0][0].searches(), select)]
     figure, axes = grid(len(titles))
     for run_index, (run, history) in enumerate(histories):
-        run_panels = panels(history, select)
+        run_panels = panels(history, run.searches(), select)
+        epochs = history["epoch"]
         for axis, (_, lines) in zip(axes, run_panels):
             for line_index, (values, label) in enumerate(lines):
                 if values is None:
@@ -71,15 +69,15 @@ def plot_runs(runs, output_file):
                 colour = f"C{run_index}" if len(runs) > 1 else f"C{line_index}"
                 style = STYLES[line_index % len(STYLES)] if len(runs) > 1 else "-"
                 seen = label in axis.get_legend_handles_labels()[1]
-                axis.plot(history.epochs, values, style, color=colour, linewidth=1.4, label=None if seen else label)
+                axis.plot(epochs, values, style, color=colour, linewidth=1.4, label=None if seen else label)
         # The best epoch, by the first search's val select metric.
         values = run_panels[1][1][0][0]
         if values:
-            pick = max if find(select).higher_is_better else min
-            best = pick(range(len(history.epochs)), key=lambda row: values[row])
+            pick = max if higher_is_better(select) else min
+            best = pick(range(len(epochs)), key=lambda row: values[row])
             colour = f"C{run_index}" if len(runs) > 1 else "C0"
-            axes[1].plot(history.epochs[best], values[best], "o", color=colour)
-            axes[1].annotate(f"{values[best]:{find(select).format}} (epoch {history.epochs[best]})", (history.epochs[best], values[best]), textcoords="offset points", xytext=(0, 6), ha="center", fontsize=8, color=colour)
+            axes[1].plot(epochs[best], values[best], "o", color=colour)
+            axes[1].annotate(f"{values[best]:{FORMATS.get(select, '.3f')}} (epoch {epochs[best]:.0f})", (epochs[best], values[best]), textcoords="offset points", xytext=(0, 6), ha="center", fontsize=8, color=colour)
     finish(axes, titles, lambda axis: len(axis.get_legend_handles_labels()[0]) > 1 or (axis.get_legend_handles_labels()[0] and len(runs) > 1))
     if len(runs) > 1:
         handles = [Line2D([], [], color=f"C{index}", linewidth=2, label=str(run.folder)) for index, run in enumerate(runs)]
@@ -96,20 +94,20 @@ def plot_classes(run, output_file):
     history = run.history()
     if history is None:
         return
-    val, first = history.results.get("val", {}), history.searches()[0]
-    titles = list(metric_panels())
+    first = run.searches()[0]
+    titles = list(PANELS)
     figure, axes = grid(len(titles))
-    for axis, members in zip(axes, metric_panels().values()):
+    for axis, members in zip(axes, PANELS.values()):
         for class_index, class_name in enumerate(CLASS_NAMES):
             for member_index, member in enumerate(members):
-                values = series(val, first, key(member, class_name))
+                values = history.get(column("val", first, key(member, class_name)))
                 if values is not None:
-                    axis.plot(history.epochs, values, STYLES[member_index % len(STYLES)], color=f"C{class_index}", linewidth=1.2)
+                    axis.plot(history["epoch"], values, STYLES[member_index % len(STYLES)], color=f"C{class_index}", linewidth=1.2)
     # Only the classes the run logged, e.g. those it was trained on.
-    logged = {class_name for metrics in val.values() for class_name in CLASS_NAMES if any(name.startswith(f"{class_name} ") for name in metrics)}
+    logged = {class_name for class_name in CLASS_NAMES if any(name.startswith(f"val {first} {class_name} ") for name in history)}
     handles = [Line2D([], [], color=f"C{index}", linewidth=2, label=name) for index, name in enumerate(CLASS_NAMES) if name in logged]
     # A panel of several metrics, e.g. "own cos" and "other cos" under "cos", tells them apart by line style: "own" solid, "other" dashed.
-    styles = dict.fromkeys(member.replace(title, "").strip() for title, members in metric_panels().items() if len(members) > 1 for member in members)
+    styles = dict.fromkeys(member.replace(title, "").strip() for title, members in PANELS.items() if len(members) > 1 for member in members)
     handles += [Line2D([], [], color="black", linestyle=STYLES[index], label=name) for index, name in enumerate(styles)]
     finish(axes, [f"{first} {title}, val" for title in titles], lambda axis: False)
     figure.suptitle(f"{run.folder}: per class", fontsize=11, color="grey")
@@ -127,7 +125,7 @@ def plot_run(run):
 
 
 def plot_confusion(matrix, class_names, output_file, title):
-    # matrix from runs.evaluation.Search.confusion: rows are the class of the query's image, columns the classes of its top-10 results (%).
+    # matrix from core.runs.evaluation.Search.confusion: rows are the class of the query's image, columns the classes of its top-10 results (%).
     figure = Figure(figsize=(8.5, 7.5))
     axis = figure.subplots()
     image = axis.imshow(matrix.numpy(), cmap="Blues", vmin=0, vmax=100)

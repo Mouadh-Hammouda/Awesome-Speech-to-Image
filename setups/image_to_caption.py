@@ -2,13 +2,13 @@
 
 from pathlib import Path
 
-from dataset.images import augment
-from training.setup import Encoder, Pair, Setup
+from augmentations import augment_images
+from setups import Encoder, Pair, Setup
 
 SETUP = Setup(
     output=Path("results/image_to_caption"),
     encoders={
-        "image": Encoder("plain_cnn", learning_rate=2e-3, augment=augment, precision="float16"),
+        "image": Encoder("plain_cnn", learning_rate=2e-3, augment=augment_images, precision="float16"),
         "text": Encoder("bge_m3", frozen=True),
     },
     # Each caption has to pick its own image out of the batch's images.

@@ -5,7 +5,7 @@ import sounddevice
 import torch
 import torchaudio
 
-from dataset.audio import SAMPLE_RATE
+from core.dataset.audio import SAMPLE_RATE
 
 # Frames quieter than this share of the loudest one are trimmed from both ends of a recording.
 SILENCE_THRESHOLD = 0.05

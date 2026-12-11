@@ -7,14 +7,15 @@ import time
 import torch
 from tqdm import tqdm
 
-from dataset.split import Split
-from training.batches import epoch_batches
-from training.losses import contrastive
-from runs.evaluation import Search, embed, evaluate, search_name
-from runs.metrics import CLASS_NAMES, PRECISION_K, better, describe, formatted, print_table
-from training.model import Model, device, pair_name
-from runs.plots import plot_confusion, plot_run
-from runs.run import Run
+from core.dataset.split import Split
+from core.training.batches import epoch_batches
+from core.training.losses import contrastive
+from core.runs.evaluation import Search, embed, evaluate, search_name
+from metrics import PRECISION_K
+from core.runs.report import CLASS_NAMES, better, describe, formatted, print_table
+from core.training.model import Model, device, pair_name
+from core.runs.plots import plot_confusion, plot_run
+from core.runs.run import Run
 
 
 class TrainingDisplay:
@@ -226,7 +227,7 @@ def train(setup, name):
             seconds = time.monotonic() - epoch_start
             temperatures = {pair: temperature().item() for pair, temperature in model.temperatures.items()}
             run.log(epoch, seconds, learning_rate, train_loss, temperatures, results, train_results, val_loss)
-            plot_run(run.results())
+            plot_run(run)
 
             display.write(f"epoch {epoch}/{setup.epochs} | {seconds:.0f}s | lr {learning_rate:.2e} | loss train {train_loss:.3f} val {val_loss:.3f}" + "".join(f" | temperature {pair} {value:.4f}" for pair, value in temperatures.items()))
             print_results(display, setup, results, train_results)

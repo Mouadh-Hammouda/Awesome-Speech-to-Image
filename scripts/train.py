@@ -8,9 +8,9 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")  # 
 import argparse
 import dataclasses
 
-from dataset.classes import CLASSES
-from training.model import load_setup
-from training.trainer import train
+from core.dataset.classes import CLASSES
+from core.training.model import load_setup
+from core.training.trainer import train
 
 
 def main():

@@ -4,7 +4,7 @@ a fresh 20-epoch schedule at half the peak learning rate, with gradient clipping
 import dataclasses
 from pathlib import Path
 
-from training.setup import Pair
+from setups import Pair
 from setups.image_to_caption import SETUP as FRESH
 
 START = Path("results/archive/image_to_caption_35ep_diverged_e15/model.pt")

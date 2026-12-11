@@ -2,7 +2,7 @@
 
 import numpy as np
 import torch
-from dataset.layout import CAPTIONS, EMBEDDING_SIZE, Layout, SPLITS, require
+from core.dataset.layout import CAPTIONS, EMBEDDING_SIZE, Layout, SPLITS, require
 from models.bge_m3 import PCA_FILE, project
 
 LAYOUT = Layout()

@@ -2,7 +2,7 @@ import csv
 import json
 from pathlib import Path
 
-from dataset.layout import DOWNLOAD, Layout, SPLITS, require
+from core.dataset.layout import DOWNLOAD, Layout, SPLITS, require
 
 LAYOUT = Layout()
 

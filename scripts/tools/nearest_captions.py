@@ -1,7 +1,7 @@
 import torch
-from runs.evaluation import Search, embed
-from training.model import device
-from runs.run import load_trained
+from core.runs.evaluation import Search, embed
+from core.training.model import device
+from core.runs.run import load_trained
 
 SPLIT = "val"
 # The training setup whose audio encoder to look at, e.g. speech_to_image_tuned.

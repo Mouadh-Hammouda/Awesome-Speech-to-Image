@@ -4,8 +4,9 @@ from functools import cached_property
 
 import torch
 
-from runs.metrics import CLASS_NAMES, DISTANCES, METRICS, PRECISION_K, Queries, key
-from training.batches import Owner
+from metrics import DISTANCES, NOT_AVERAGED, PRECISION_K, search_metrics
+from core.runs.report import CLASS_NAMES, key
+from core.training.batches import Owner
 
 # Queries are scored against all targets this many at a time, so 10,000 x 10,000 score matrices never sit in memory at once.
 CHUNK_SIZE = 2048
@@ -33,10 +34,9 @@ def embed(model, data, modalities, image_count=None):
 class Search:
     # query -> target on a Split, from the embeddings of embed with the same image_count.
     # A query's own targets are as batches.Owner says. by_image judges a row -> row search by image instead: any caption of the clip's photo is its own.
-    # per_epoch keeps to the metrics and distances computed every training epoch.
+    # per_epoch keeps to the distances computed every training epoch.
     def __init__(self, data, embeddings, query, target, image_count=None, by_image=False, per_epoch=False):
         self.distances = [distance for distance in DISTANCES if distance.per_epoch or not per_epoch]
-        self.measured_metrics = [metric for metric in METRICS if metric.per_epoch or not per_epoch]
         self.queries, self.targets = embeddings[query], embeddings[target]
         # The classes it is judged on: those the Split was restricted to, else every class.
         self.class_indices = [index for index, name in enumerate(CLASS_NAMES) if data.class_names is None or name in data.class_names]
@@ -79,10 +79,10 @@ class Search:
         everyone = torch.arange(len(self.queries), device=self.queries.device)
         for distance in self.distances:
             positions = self._sample if distance.sampled else everyone
-            prepared = distance.prepare(self.targets.float())
+            between = distance.measure(self.targets.float())
             own, other = [], []
             for queries in positions.split(CHUNK_SIZE):
-                values, is_own = distance.between(self.queries[queries].float(), prepared), self.is_own(queries)
+                values, is_own = between(self.queries[queries].float()), self.is_own(queries)
                 if distance.higher_is_closer:
                     own.append(values.masked_fill(~is_own, float("-inf")).max(dim=1).values)
                 else:
@@ -94,20 +94,19 @@ class Search:
     def ranks(self):
         return self._ranked["rank"]
 
-    def group(self, class_index=None):
-        # The Queries of every query, or of those whose image has the class at class_index.
-        ranked = self._ranked
-        mask = torch.ones(len(self.queries), dtype=torch.bool, device=self.queries.device) if class_index is None else self.query_classes[:, class_index]
-        measures = {name: values[mask[positions]] for positions, measured in self._measured.values() for name, values in measured.items()}
-        return Queries(ranked["rank"][mask], ranked["top"][mask], self.query_classes[mask], self.target_classes, measures, class_index, self.class_indices)
-
     def metrics(self):
-        # Every metric of runs.metrics.METRICS, over all queries and over each class of the search that has queries, keyed by runs.metrics.key.
-        metrics = {}
+        # Every metric of metrics.search_metrics, over all queries and over each class of the search that has queries,
+        # keyed by core.runs.report.key. Overall, class precision is averaged over the search's classes but NOT_AVERAGED.
+        ranked, metrics = self._ranked, {}
+        averaged = [index for index in self.class_indices if CLASS_NAMES[index] not in NOT_AVERAGED]
         for class_index, class_name in [(None, None), *((index, CLASS_NAMES[index]) for index in self.class_indices)]:
-            queries = self.group(class_index)
-            if len(queries.rank):
-                metrics.update({key(metric.name, class_name): metric.compute(queries) for metric in self.measured_metrics})
+            mask = torch.ones(len(self.queries), dtype=torch.bool, device=self.queries.device) if class_index is None else self.query_classes[:, class_index]
+            if not mask.any():
+                continue
+            distances = {name: values[mask[positions]] for positions, measured in self._measured.values() for name, values in measured.items()}
+            values = search_metrics(ranked["rank"][mask], ranked["top"][mask], self.query_classes[mask], self.target_classes,
+                                    averaged if class_index is None else [class_index], distances)
+            metrics.update({key(name, class_name): value for name, value in values.items()})
         return metrics
 
     def confusion(self):

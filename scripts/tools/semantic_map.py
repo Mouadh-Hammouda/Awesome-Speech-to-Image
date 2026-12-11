@@ -13,8 +13,8 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.offsetbox import AnnotationBbox, OffsetImage, TextArea, VPacker
 from PIL import Image
-from dataset.classes import CLASSES
-from runs.run import load_trained
+from core.dataset.classes import CLASSES
+from core.runs.run import load_trained
 
 SPLIT = "val"
 # The training setup whose image encoder to map, e.g. image_resnet.
@@ -45,13 +45,17 @@ def main():
         speech_map()
 
 
-def image_map():
-    # Text captions and images of a few classes in one map; hovering shows the photo and captions.
+def map_classes():
     class_names = list(MAP_CLASSES or CLASSES)
     unknown = [name for name in class_names if name not in CLASSES]
     if unknown:
-        raise SystemExit(f"MAP_CLASSES {unknown} are not in dataset.classes.CLASSES ({', '.join(CLASSES)})")
+        raise SystemExit(f"MAP_CLASSES {unknown} are not in core.dataset.classes.CLASSES ({', '.join(CLASSES)})")
+    return class_names
 
+
+def image_map():
+    # Text captions and images of a few classes in one map; hovering shows the photo and captions.
+    class_names = map_classes()
     model = load_trained(IMAGE_SETUP)
     data, image_embeddings = model.embedded(SPLIT, "image")
     output_file = model.output_file("image", f"{SPLIT}_semantic_map.png")
@@ -64,62 +68,47 @@ def image_map():
     caption_images = data.caption_images[caption_rows].tolist()
     caption_texts = [data.texts[row] for row in caption_rows]
 
-    caption_vectors = data.captions[caption_rows]
-    print(f"projecting {len(caption_texts):,} captions with {METHOD}...", flush=True)
-    caption_positions = project(centred(caption_vectors))
-    image_positions = place_near(image_embeddings[kept].cpu().float(), caption_vectors, caption_positions)
-    image_colours = np.array([class_names.index(image_classes[image]) for image in kept])
-    caption_colours = np.array([class_names.index(image_classes[image]) for image in caption_images])
-
-    figure, axis = plt.subplots(figsize=(10, 9))
-    handles = draw_map(axis, caption_positions, caption_colours, image_positions, image_colours, class_names, "images")
-    axis.set_title(f"{SPLIT}: x = text caption, o = image embedded by the CNN", fontsize=12)
-    figure.legend(handles=handles, loc="lower center", ncol=4, fontsize=9, frameon=False)
-    figure.suptitle(f"each o sits among the {NEIGHBOURS} captions shown here that are closest to it\n({output_file.parent})", fontsize=9, color="grey")
-    figure.tight_layout(rect=(0, 0.07, 1, 0.98))
-    figure.savefig(output_file, dpi=150)
-    print(f"wrote {output_file}")
-
-    # One list of all points, o first, so there is a single hover box.
+    image_colours = [class_names.index(image_classes[image]) for image in kept]
+    caption_colours = [class_names.index(image_classes[image]) for image in caption_images]
     image_texts = ["\n".join(data.image_texts(image)[:HOVER_CAPTIONS]) for image in kept]
-    photos = [data.image_files[image] for image in kept + caption_images]
-    show_on_hover(figure, axis, np.concatenate([image_positions, caption_positions]), image_texts + caption_texts, photos)
-    wake_timer = close_on_ctrl_c(figure)
-    plt.show()
-    wake_timer.stop()
+    show_map(image_embeddings[kept].cpu().float(), data.captions[caption_rows], image_colours, caption_colours, class_names, "images",
+             f"{SPLIT}: x = text caption, o = image embedded by the CNN", output_file, image_texts + caption_texts,
+             photos=[data.image_files[image] for image in kept + caption_images])
 
 
 def speech_map():
     # Text captions and spoken captions of a few classes in one map; hovering shows the sentence.
-    class_names = list(MAP_CLASSES or CLASSES)
+    class_names = map_classes()
     model = load_trained(SPEECH_SETUP)
     data, output_file = model.split(SPLIT), model.output_file("audio", f"{SPLIT}_semantic_map.png")
     names = [data.main_class_name(image) for image in data.caption_images.tolist()]
     rows = [row for row, name in enumerate(names) if name in class_names]
 
     embeddings = model.embed_all("audio", data, torch.tensor(rows)).cpu().float()
-    caption_vectors = data.captions[rows]
-    print(f"projecting {len(rows):,} captions with {METHOD}...", flush=True)
+    colours = [class_names.index(names[row]) for row in rows]
+    texts = [data.texts[row] for row in rows]
+    show_map(embeddings, data.captions[rows], colours, colours, class_names, "clips", f"{SPLIT}: x = text caption, o = spoken caption embedded by the audio CNN",
+             output_file, [f"Spoken: {text}" for text in texts] + [f"Text: {text}" for text in texts])
+
+
+def show_map(embeddings, caption_vectors, colours, caption_colours, class_names, what, title, output_file, hover_texts, photos=None):
+    # Maps the captions, places each embedding among its closest ones, saves the map, and opens it with a hover box per point
+    # (the embeddings' points first, then the captions').
+    print(f"projecting {len(caption_vectors):,} captions with {METHOD}...", flush=True)
     caption_positions = project(centred(caption_vectors))
     positions = place_near(embeddings, caption_vectors, caption_positions)
-    colours_of = np.array([class_names.index(names[row]) for row in rows])
-
     figure, axis = plt.subplots(figsize=(10, 9))
-    handles = draw_map(axis, caption_positions, colours_of, positions, colours_of, class_names, "clips")
-    axis.set_title(f"{SPLIT}: x = text caption, o = spoken caption embedded by the audio CNN", fontsize=12)
+    handles = draw_map(axis, caption_positions, np.array(caption_colours), positions, np.array(colours), class_names, what)
+    axis.set_title(title, fontsize=12)
     figure.legend(handles=handles, loc="lower center", ncol=4, fontsize=9, frameon=False)
     figure.suptitle(f"each o sits among the {NEIGHBOURS} captions shown here that are closest to it\n({output_file.parent})", fontsize=9, color="grey")
     figure.tight_layout(rect=(0, 0.07, 1, 0.98))
     figure.savefig(output_file, dpi=150)
     print(f"wrote {output_file}")
-
-    texts = [data.texts[row] for row in rows]
-    hover_texts = [f"Spoken: {text}" for text in texts] + [f"Text: {text}" for text in texts]
-    show_on_hover(figure, axis, np.concatenate([positions, caption_positions]), hover_texts)
+    show_on_hover(figure, axis, np.concatenate([positions, caption_positions]), hover_texts, photos)
     wake_timer = close_on_ctrl_c(figure)
     plt.show()
     wake_timer.stop()
-
 
 def centred(embeddings):
     # Removes the part all embeddings share, so the differences between them stand out.

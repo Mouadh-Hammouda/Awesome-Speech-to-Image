@@ -4,7 +4,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from transformers import AutoModel, AutoTokenizer
 
-from dataset.layout import CAPTIONS, EMBEDDING_SIZE, REDUCED_CAPTIONS, Layout, require
+from core.dataset.layout import CAPTIONS, EMBEDDING_SIZE, REDUCED_CAPTIONS, Layout, require
 
 TEXT_MODEL = "BAAI/bge-m3"
 MAX_TOKENS = 128
@@ -25,7 +25,7 @@ def project(embeddings, directions):
 class CaptionVectors(nn.Module):
     # The "text" encoder of a training setup: the caption space is frozen BGE-M3, so its inputs are the
     # stored caption vectors from scripts/prepare/, already unit length. Typed captions are made into such vectors by
-    # CaptionTextEncoder, through the Text adapter in dataset/modality.py.
+    # CaptionTextEncoder, through the Text adapter in core/dataset/modality.py.
     def forward(self, vectors):
         return vectors.float()
 

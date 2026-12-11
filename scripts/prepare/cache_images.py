@@ -6,7 +6,7 @@ from multiprocessing import Pool
 
 import numpy as np
 from PIL import Image
-from dataset.layout import CACHE_SIZE, Layout, METADATA, SPLITS, require
+from core.dataset.layout import CACHE_SIZE, Layout, METADATA, SPLITS, require
 from scripts.prepare import print_progress
 
 LAYOUT = Layout()

@@ -6,13 +6,13 @@ from functools import cached_property
 import numpy as np
 import torch
 
-from dataset.classes import CLASSES, image_classes
-from dataset.layout import AUDIO, IMAGES, METADATA, REDUCED_CAPTIONS, Layout, command, require
-from dataset.modality import MODALITIES
+from core.dataset.classes import CLASSES, image_classes
+from core.dataset.layout import AUDIO, IMAGES, METADATA, REDUCED_CAPTIONS, Layout, command, require
+from core.dataset.modality import MODALITIES
 
 
 class Split:
-    # One split, restricted to images of class_names (see caption_data.image_classes); None keeps every image.
+    # One split, restricted to images of class_names (see core.dataset.classes.image_classes); None keeps every image.
     # Images, caption vectors and clips are only read when first used, so a setup without one never pays for it.
     # The files are those of layout, the prepared data under data/ unless another Layout is given.
     def __init__(self, split, class_names=None, layout=None):

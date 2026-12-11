@@ -3,9 +3,9 @@
 import torch
 import torch.nn.functional as F
 
-from models import get_device
-from dataset.audio import log_mel, pad
-from dataset.images import resize
+from core.device import get_device
+from core.dataset.audio import log_mel, pad
+from core.dataset.images import resize
 from models.bge_m3 import CaptionTextEncoder
 
 
@@ -16,7 +16,7 @@ class Modality:
     channels_last = False
 
     def load(self, data, indices):
-        # The raw inputs at indices of a dataset.split.Split.
+        # The raw inputs at indices of a core.dataset.split.Split.
         raise NotImplementedError
 
     def query(self, raw):
@@ -91,5 +91,5 @@ class Text(Modality):
         return self.caption_encoder.embed([raw])
 
 
-# Keyed as the encoders of a training.setup.Setup.
+# Keyed as the encoders of a setups.Setup.
 MODALITIES = {"image": Image(), "audio": Audio(), "text": Text()}

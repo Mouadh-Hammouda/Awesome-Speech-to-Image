@@ -1,4 +1,4 @@
-"""A setup's encoders together, as built for training and search; runs/run.py loads their weights."""
+"""A setup's encoders together, as built for training and search; core/runs/run.py loads their weights."""
 
 import contextlib
 import importlib
@@ -9,9 +9,10 @@ import torch.nn as nn
 from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
 import setups
-from models import build_encoder, get_device
-from dataset.modality import MODALITIES
-from training.losses import LearnableTemperature
+from models import build_encoder
+from core.device import get_device
+from core.dataset.modality import MODALITIES
+from core.training.losses import LearnableTemperature
 
 EVAL_BATCH_SIZE = 256
 
@@ -45,7 +46,7 @@ class Model(nn.Module):
         super().__init__()
         self.setup = setup
         self.encoders = nn.ModuleDict({modality: build_encoder(spec.architecture) for modality, spec in setup.encoders.items()})
-        self.temperatures = nn.ModuleDict({pair_name(pair): LearnableTemperature(pair.temperature) for pair in setup.pairs if pair.learn_temperature})
+        self.temperatures = nn.ModuleDict({pair_name(pair): LearnableTemperature(pair.temperature) for pair in setup.pairs})
         for modality in self.frozen():
             self.encoders[modality].requires_grad_(False)
         for modality in self.encoders:
@@ -79,8 +80,7 @@ class Model(nn.Module):
         return self
 
     def temperature(self, pair):
-        name = pair_name(pair)
-        return self.temperatures[name]() if name in self.temperatures else pair.temperature
+        return self.temperatures[pair_name(pair)]()
 
     def evaluated(self, modality):
         # The weights used outside training: the moving average when the setup keeps one.
@@ -89,7 +89,7 @@ class Model(nn.Module):
         return self.encoders[modality]
 
     def embed(self, modality, inputs, training=False):
-        # Unit vectors of raw inputs from dataset.split.Split.inputs, augmented in training when the encoder has an augment.
+        # Unit vectors of raw inputs from core.dataset.split.Split.inputs, augmented in training when the encoder has an augment.
         spec, kind = self.setup.encoders[modality], MODALITIES[modality]
         inputs = kind.to(inputs, device)
         encoder = self.encoders[modality] if training else self.evaluated(modality)

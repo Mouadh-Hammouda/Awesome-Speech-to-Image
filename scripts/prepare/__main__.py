@@ -4,7 +4,7 @@ python3 -m scripts.prepare <step> runs that one step even if its files exist."""
 import argparse
 import importlib
 
-from dataset.layout import AUDIO, CAPTIONS, DOWNLOAD, IMAGES, METADATA, REDUCED_CAPTIONS, SPLITS, Layout
+from core.dataset.layout import AUDIO, CAPTIONS, DOWNLOAD, IMAGES, METADATA, REDUCED_CAPTIONS, SPLITS, Layout
 
 LAYOUT = Layout()
 

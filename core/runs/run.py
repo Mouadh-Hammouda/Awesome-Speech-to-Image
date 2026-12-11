@@ -4,14 +4,13 @@ and how its metrics and best result are read back as values."""
 import csv
 import dataclasses
 import json
-import time
 from pathlib import Path
 
 import torch
 
-from dataset.split import Split
-from runs.evaluation import search_name
-from training.model import Model, device, load_setup
+from core.dataset.split import Split
+from core.runs.evaluation import search_name
+from core.training.model import Model, device, load_setup
 
 RESULTS_DIR = Path("results")
 
@@ -34,13 +33,9 @@ def describe_setup(setup):
 
 
 def encoder_weights(checkpoint, modality, file):
-    key = f"{modality}_encoder"
-    if key in checkpoint:
-        return checkpoint[key]
-    # Saved by the earlier one-script-per-model training: a single encoder, as "model".
-    if "model" in checkpoint:
-        return checkpoint["model"]
-    raise SystemExit(f"{file} holds no {modality} encoder")
+    if f"{modality}_encoder" not in checkpoint:
+        raise SystemExit(f"{file} holds no {modality} encoder")
+    return checkpoint[f"{modality}_encoder"]
 
 
 def has_weights(encoder):
@@ -50,38 +45,6 @@ def has_weights(encoder):
 def column(split, search, metric):
     # The training_metrics.csv column of one metric, e.g. "val audio->image R@1"; search names hold no spaces, metric names may.
     return f"{split} {search} {metric}"
-
-
-def parse_column(key):
-    # (split, search, metric) of a column made by column, None for any other column.
-    parts = key.split(" ", 2)
-    return tuple(parts) if len(parts) == 3 and parts[0] in ("val", "train") else None
-
-
-@dataclasses.dataclass
-class History:
-    # Every logged epoch, one list per value; results is {split: {search: {metric: [values]}}}, val searches in the setup's order.
-    epochs: list
-    seconds: list
-    lr: list
-    loss: list
-    temperatures: dict
-    results: dict
-    # The training loss on val batches, without augmentation; None for a run logged before it was.
-    val_loss: list = None
-
-    def searches(self):
-        # The val searches, the first being the one that selects the best model.
-        return list(self.results.get("val", {}))
-
-
-@dataclasses.dataclass
-class Best:
-    # The best epoch so far, the search that selected it, that search's metrics, and the metrics of every search.
-    epoch: int
-    search: str
-    metrics: dict
-    results: dict
 
 
 class Results:
@@ -97,33 +60,27 @@ class Results:
     def setup_name(self):
         return self.config().get("setup")
 
+    def searches(self):
+        # The val searches, the first being the one that selects the best model.
+        return [search_name(search) for search in self.config().get("evaluate", [])]
+
     def history(self):
-        # None when no epoch has been logged yet.
+        # Every logged epoch as {column: [values]}, e.g. "epoch", "loss", column("val", search, metric); None before the first.
         if not self.metrics_file.exists():
             return None
         with open(self.metrics_file, newline="") as file:
             rows = list(csv.DictReader(file))
         if not rows:
             return None
-        values = {key: [float(row[key]) if row[key] else float("nan") for row in rows] for key in rows[0]}
-        history = History([int(epoch) for epoch in values["epoch"]], values.get("seconds", []), values.get("lr", []), values.get("loss", []), {}, {}, values.get("val loss"))
-        for key, series in values.items():
-            if key.startswith("temperature "):
-                history.temperatures[key.removeprefix("temperature ")] = series
-            elif parse_column(key):
-                split, search, metric = parse_column(key)
-                history.results.setdefault(split, {}).setdefault(search, {})[metric] = series
-        return history
+        return {key: [float(row[key]) if row[key] else float("nan") for row in rows] for key in rows[0]}
 
     def best(self):
-        # None while the run has no best epoch yet.
-        config = self.config()
-        best = dict(config.get("best val") or {})
+        # (epoch, the search that selected it, its metrics) of the best epoch; None while there is none.
+        best = dict(self.config().get("best val") or {})
         if not best:
             return None
-        epoch = best.pop("epoch")
-        search = search_name(config["evaluate"][0]) if config.get("evaluate") else next(iter(best))
-        return Best(epoch, search, best.get(search, {}), best)
+        search = self.searches()[0]
+        return best.pop("epoch"), search, best.get(search, {})
 
 
 def runs(file_name):
@@ -131,15 +88,14 @@ def runs(file_name):
     return [file.parent for file in sorted(RESULTS_DIR.rglob(file_name)) if "archive" not in file.parts]
 
 
-class Run:
-    # One results folder: a setup trained on classes (None for all of them) gets its own, e.g. cat_dog/ under setup.output.
+class Run(Results):
+    # One results folder, with the setup that writes it: a setup trained on classes (None for all of them) gets its own,
+    # e.g. cat_dog/ under setup.output.
     def __init__(self, setup, name, classes=None):
+        super().__init__(setup.output if classes is None else setup.output / class_suffix(classes))
         self.setup, self.name, self.classes = setup, name, classes
-        self.folder = setup.output if classes is None else setup.output / class_suffix(classes)
         self.model_file = self.folder / "model.pt"
         self.checkpoint_file = self.folder / "checkpoint.pt"
-        self.config_file = self.folder / "run_config.json"
-        self.metrics_file = self.folder / "training_metrics.csv"
         self.evaluation_file = self.folder / "evaluation.csv"
 
     def ready(self, file):
@@ -161,17 +117,15 @@ class Run:
         saved = torch.load(self.model_file, map_location=device)
         loaded = []
         for modality in model.encoders:
-            # A file with a single "model" is from the earlier training, which saved only the encoder it trained.
-            key = f"{modality}_encoder" if f"{modality}_encoder" in saved else "model" if modality in model.trained() else None
-            if has_weights(model.encoders[modality]) and key in saved:
-                model.evaluated(modality).load_state_dict(saved[key])
+            if has_weights(model.encoders[modality]) and f"{modality}_encoder" in saved:
+                model.evaluated(modality).load_state_dict(saved[f"{modality}_encoder"])
                 loaded.append(modality)
         return loaded
 
-    def load(self, cache=None):
+    def load(self):
         # The model ready for search: what model.pt holds, and the start weights of encoders it does not hold.
-        # A setup that trains nothing (e.g. speech_to_image) needs no model.pt. cache defaults to files on disk.
-        model = TrainedModel(self.setup, self.classes, cache or FileCache())
+        # A setup that trains nothing (e.g. speech_to_image) needs no model.pt.
+        model = TrainedModel(self.setup, self.classes)
         if not self.model_file.exists() and model.trained():
             raise SystemExit(f"{self.model_file} does not exist: train it with python3 -m scripts.train {self.name}" + (f" --classes {' '.join(self.classes)}" if self.classes else ""))
         loaded = self.load_best(model) if self.model_file.exists() else []
@@ -182,10 +136,6 @@ class Run:
             if has_weights(encoder) and modality not in model.sources:
                 raise SystemExit(f"setup {self.name} has no weights for its {modality} encoder")
         return model.eval()
-
-    def results(self):
-        # This run's folder, read back as values.
-        return Results(self.folder)
 
     def write_config(self, model, best=None):
         # What the run was, its encoders, and its best val result so far.
@@ -261,39 +211,12 @@ class Run:
         return self.evaluation_file
 
 
-class FileCache:
-    # Cached embeddings as .pt files on disk; a file's modification time is when it was written.
-    def written(self, file):
-        return file.stat().st_mtime if file.exists() else None
-
-    def read(self, file):
-        return torch.load(file, map_location=device)
-
-    def write(self, file, embeddings):
-        torch.save(embeddings.cpu(), file)
-
-
-class MemoryCache:
-    # Cached embeddings kept in memory under the file names FileCache would use, for tests.
-    def __init__(self):
-        self.entries = {}
-
-    def written(self, file):
-        return self.entries[file][0] if file in self.entries else None
-
-    def read(self, file):
-        return self.entries[file][1].to(device)
-
-    def write(self, file, embeddings):
-        self.entries[file] = time.time(), embeddings.cpu()
-
-
 class TrainedModel(Model):
     # A model loaded by Run.load: also hands out the Splits of the classes it was trained on (all for None), their cached
     # unit embeddings, and where results about one of its encoders go.
-    def __init__(self, setup, classes, cache):
+    def __init__(self, setup, classes):
         super().__init__(setup)
-        self.classes, self.cache = classes, cache
+        self.classes = classes
         # The file each encoder's weights were loaded from, set by Run.load.
         self.sources = {}
 
@@ -310,11 +233,10 @@ class TrainedModel(Model):
         data = self.split(split)
         suffix = "" if self.classes is None else f"_{class_suffix(self.classes)}"
         file = self.output_file(modality, f"{split}_{modality}_embeddings{suffix}.pt")
-        written = self.cache.written(file)
-        if written is not None and written > self.sources[modality].stat().st_mtime:
-            return data, self.cache.read(file)
+        if file.exists() and file.stat().st_mtime > self.sources[modality].stat().st_mtime:
+            return data, torch.load(file, map_location=device)
         embeddings = self.embed_all(modality, data)
-        self.cache.write(file, embeddings)
+        torch.save(embeddings.cpu(), file)
         return data, embeddings
 
 

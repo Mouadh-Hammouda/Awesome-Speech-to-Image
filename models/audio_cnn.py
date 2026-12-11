@@ -2,8 +2,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from dataset.layout import EMBEDDING_SIZE
-from dataset.audio import N_MELS
+from core.dataset.layout import EMBEDDING_SIZE
+from core.dataset.audio import N_MELS
 
 
 def normalise(mels, lengths):

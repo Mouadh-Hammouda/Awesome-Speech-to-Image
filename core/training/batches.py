@@ -4,7 +4,7 @@ import random
 
 import torch
 
-from dataset.modality import MODALITIES
+from core.dataset.modality import MODALITIES
 
 
 class Owner:

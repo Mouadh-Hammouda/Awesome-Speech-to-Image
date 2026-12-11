@@ -6,8 +6,8 @@ import torch
 import torch.nn as nn
 from torchsummary import summary
 
-from dataset.audio import N_MELS
-from dataset.images import IMAGE_SIZE
+from core.dataset.audio import N_MELS
+from core.dataset.images import IMAGE_SIZE
 from models.audio_cnn import AudioEncoderCNN
 from models.image_resnet import ImageEncoderResNet
 from models.plain_cnn import ImageEncoderCNN

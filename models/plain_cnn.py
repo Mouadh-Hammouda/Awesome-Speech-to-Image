@@ -2,8 +2,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint_sequential
 
-from dataset.layout import EMBEDDING_SIZE
-from dataset.images import IMAGE_SIZE
+from core.dataset.layout import EMBEDDING_SIZE
+from core.dataset.images import IMAGE_SIZE
 
 
 class ImageEncoderCNN(nn.Module):

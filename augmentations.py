@@ -1,10 +1,14 @@
+"""Training augmentations, applied to a batch on the device; a setup's Encoder names one as its augment."""
+
 import math
+
 import torch
 import torch.nn.functional as F
 
-# Side of the square images the image CNNs take.
-IMAGE_SIZE = 128
+from core.dataset.audio import N_MELS
+from core.dataset.images import IMAGE_SIZE, fast_layout
 
+# Images
 MIN_CROP_AREA = 0.15
 GRAYSCALE_PROBABILITY = 0.1
 ERASE_PROBABILITY = 0.5
@@ -13,7 +17,7 @@ JITTER = 0.2
 GRAY_WEIGHTS = (0.299, 0.587, 0.114)
 
 
-def augment(images, size=IMAGE_SIZE):
+def augment_images(images, size=IMAGE_SIZE):
     # uint8 images in, float (0 - 255) size x size out on the same device, with random values drawn per image.
     images = random_resized_crop_and_flip(images, MIN_CROP_AREA, size)
     images = colour_jitter(images)
@@ -22,17 +26,55 @@ def augment(images, size=IMAGE_SIZE):
     return fast_layout(images)
 
 
-def fast_layout(images):
-    # channels_last speeds up convolutions on CUDA but makes their backward pass about twice as slow on MPS.
-    return images.contiguous(memory_format=torch.channels_last if images.device.type == "cuda" else torch.contiguous_format)
+# Speech
+# Random speed change of up to this share in training.
+SPEED = 0.1
+# SpecAugment: number and width of the blanked bands.
+FREQUENCY_MASKS, FREQUENCY_WIDTH = 2, 12
+TIME_MASKS, TIME_WIDTH = 2, 40
 
 
-def resize(images, size=IMAGE_SIZE):
-    # For evaluation and search: interpolated as augment does for an uncropped image.
-    images = F.interpolate(images.float(), size=size, mode="bilinear", align_corners=False)
-    return fast_layout(images)
+def change_speed(mels, lengths, speed=SPEED):
+    # Stretches each clip of a padded batch in time by its own random factor, then pads the batch again.
+    factors = torch.empty(len(lengths)).uniform_(1 - speed, 1 + speed)
+    new_lengths = (lengths.cpu() / factors).round().long().clamp(min=8)
+    stretched = torch.zeros(len(mels), N_MELS, int(new_lengths.max()), device=mels.device)
+    for index, (length, new_length) in enumerate(zip(lengths.tolist(), new_lengths.tolist())):
+        stretched[index, :, :new_length] = F.interpolate(mels[index:index + 1, :, :length].float(), size=new_length, mode="linear", align_corners=False)[0]
+    return stretched, new_lengths.to(mels.device)
 
 
+def random_bands(size, extents, count, max_width):
+    # (batch, size) booleans with `count` random bands per row, each inside that row's first `extents` positions.
+    batch, device = len(extents), extents.device
+    positions = torch.arange(size, device=device)[None]
+    bands = torch.zeros(batch, size, dtype=torch.bool, device=device)
+    limit = (extents // 5).clamp(max=max_width)
+    for _ in range(count):
+        width = (torch.rand(batch, device=device) * (limit + 1)).long()
+        start = (torch.rand(batch, device=device) * (extents - width)).long()
+        bands |= (positions >= start[:, None]) & (positions < (start + width)[:, None])
+    return bands
+
+
+def spec_augment(mels, lengths):
+    # Blanks random frequency and time bands of a padded batch with each clip's mean.
+    mels = mels.float()
+    steps = mels.shape[-1]
+    valid = torch.arange(steps, device=mels.device)[None] < lengths[:, None]
+    mean = (mels * valid[:, None]).sum(dim=(1, 2)) / (lengths * N_MELS)
+    frequency = random_bands(N_MELS, torch.full_like(lengths, N_MELS), FREQUENCY_MASKS, FREQUENCY_WIDTH)
+    time = random_bands(steps, lengths, TIME_MASKS, TIME_WIDTH)
+    return torch.where(frequency[:, :, None] | time[:, None, :], mean[:, None, None], mels)
+
+
+def augment_speech(inputs):
+    # A training batch's (mels, lengths) on the device: random speed change, then SpecAugment.
+    mels, lengths = change_speed(*inputs)
+    return spec_augment(mels, lengths), lengths
+
+
+# Image helpers
 def random_resized_crop_and_flip(images, min_area, size):
     batch, device = len(images), images.device
     area = torch.empty(batch, device=device).uniform_(min_area, 1.0)

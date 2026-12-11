@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
-from dataset.audio import augment_speech
-from training.setup import Encoder, Pair, Setup
+from augmentations import augment_speech
+from setups import Encoder, Pair, Setup
 
 SETUP = Setup(
     output=Path("results/speech_to_image_tuned"),

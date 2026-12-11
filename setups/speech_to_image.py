@@ -3,7 +3,7 @@ meet in the caption space they were both trained into. python3 -m scripts.train 
 
 from pathlib import Path
 
-from training.setup import Encoder, Setup
+from setups import Encoder, Setup
 
 SETUP = Setup(
     output=Path("results/speech_to_image"),
