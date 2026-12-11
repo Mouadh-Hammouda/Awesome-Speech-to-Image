@@ -2,7 +2,8 @@
 TUNE(trial, setup) that returns the setup with the trial's values in it (see setups/image_test.py). Each trial is an
 ordinary training run in results/<setup>/tuning/trial_<n>/, scored by the setup's select metric, and stopped early when
 it falls behind the other trials at the same epoch. Running the same command again adds trials to the same study.
-python3 -m scripts.tune image_test --dashboard shows the study in the browser, also while trials are running."""
+While it runs, the study is shown in the browser by optuna-dashboard; python3 -m scripts.tune image_test --dashboard
+shows it without tuning."""
 
 import os
 
@@ -11,6 +12,8 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")  # 
 import argparse
 import dataclasses
 import importlib
+import threading
+from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 import optuna
 
@@ -21,14 +24,33 @@ from core.training.model import load_setup
 from core.training.trainer import train
 
 
+class QuietHandler(WSGIRequestHandler):
+    # Leaves the terminal to training: the dashboard's requests are not logged.
+    def log_message(self, *arguments):
+        pass
+
+
+def start_dashboard(storage, port):
+    # Serves optuna-dashboard on the first free port from port on, in the background; returns that port.
+    from optuna_dashboard import wsgi
+    for candidate in range(port, port + 20):
+        try:
+            server = make_server("localhost", candidate, wsgi(storage), handler_class=QuietHandler)
+        except OSError:
+            continue
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return candidate
+    raise SystemExit(f"no free port for the dashboard from {port} to {port + 19}; pass another with --port")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("setup", help="a file name from setups/, without .py, whose file has a TUNE function")
     parser.add_argument("--trials", type=int, default=20, help="trials to run this time (default 20)")
     parser.add_argument("--classes", nargs="+", choices=list(CLASSES), help="tune on images of these classes only, instead of the setup's own choice")
     parser.add_argument("--all", action="store_true", help="tune on every image, even if the setup picks some classes")
-    parser.add_argument("--dashboard", action="store_true", help="instead of tuning, show the study in the browser with optuna-dashboard")
-    parser.add_argument("--port", type=int, default=8080, help="the dashboard's port (default 8080)")
+    parser.add_argument("--dashboard", action="store_true", help="only show the study in the browser, without tuning")
+    parser.add_argument("--port", type=int, default=8080, help="the dashboard's port, or the next free one after it (default 8080)")
     arguments = parser.parse_args()
     setup = load_setup(arguments.setup)
     tune = getattr(importlib.import_module(f"setups.{arguments.setup}"), "TUNE", None)
@@ -39,17 +61,6 @@ def main():
 
     folder = setup.output / "tuning"
     storage = f"sqlite:///{folder / 'study.db'}"
-    if arguments.dashboard:
-        if not (folder / "study.db").exists():
-            raise SystemExit(f"{folder}/study.db does not exist yet: tune first with python3 -m scripts.tune {arguments.setup}")
-        from optuna_dashboard import run_server
-        print(f"dashboard of {folder}/study.db at http://localhost:{arguments.port}; stop it with Ctrl+C")
-        try:
-            run_server(storage, port=arguments.port)
-        except KeyboardInterrupt:
-            pass
-        return
-
     folder.mkdir(parents=True, exist_ok=True)
     study_name = arguments.setup + (f" {class_suffix(setup.classes)}" if setup.classes else "")
     study = optuna.create_study(
@@ -62,7 +73,14 @@ def main():
         pruner=optuna.pruners.MedianPruner(n_startup_trials=3, n_warmup_steps=max(1, setup.warmup_epochs)),
     )
 
-    print(f"watch the trials in the browser from another terminal: python3 -m scripts.tune {arguments.setup} --dashboard", flush=True)
+    # The study is made above if it did not exist, so the dashboard shows it from the start: refresh it to see new trials.
+    port = start_dashboard(storage, arguments.port)
+    print(f"dashboard of {folder}/study.db at http://localhost:{port}; refresh it to see new trials", flush=True)
+    if arguments.dashboard:
+        try:
+            threading.Event().wait()
+        except KeyboardInterrupt:
+            return
 
     def objective(trial):
         trial_setup = dataclasses.replace(tune(trial, setup), output=folder / f"trial_{trial.number}")

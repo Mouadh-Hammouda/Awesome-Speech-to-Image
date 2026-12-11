@@ -77,11 +77,11 @@ python3 -m scripts.tune image_test --trials 20
 
 Each trial is an ordinary run in `results/<setup>/tuning/trial_<n>/`, scored by the setup's `select` metric. A trial that falls behind the others at the same epoch is stopped early. The study is kept in `tuning/study.db`, so running the command again adds trials to it, and the end prints the best trials and their values. Put the values you want to keep into a setup file.
 
-```shell
-python3 -m scripts.tune image_test --dashboard    # the study in the browser at http://localhost:8080, also while it runs
-```
+While it tunes, the study is also shown in the browser at http://localhost:8080 (or the next free port, printed at the start): refresh it to see new trials. It shows each trial's values and curve, how each setting relates to the score, and which settings matter most. To see a study without tuning:
 
-The dashboard shows each trial's values and curve, how each setting relates to the score, and which settings matter most.
+```shell
+python3 -m scripts.tune image_test --dashboard
+```
 
 ## Results
 
