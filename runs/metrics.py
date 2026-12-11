@@ -44,6 +44,9 @@ class Metric:
     summary = False
     # The plot panel; metrics that share one are drawn together. None leaves it out of the plots.
     panel = None
+    # Computed after every training epoch, so it is plotted and can be a setup's select. A slow one is False: then it is
+    # only computed for evaluation.csv, from the best model at the end and by scripts.evaluate.
+    per_epoch = True
 
     def __init_subclass__(cls):
         super().__init_subclass__()
@@ -98,6 +101,8 @@ class Distance:
     # Worked out on an evenly spaced sample of queries only (evaluation.DISTANCE_QUERIES), for a slow one.
     sampled = True
     summary = False
+    # As Metric.per_epoch.
+    per_epoch = True
 
     def __init_subclass__(cls):
         super().__init_subclass__()
@@ -120,6 +125,7 @@ class DistanceMetric(Metric):
     def __init__(self, distance, side):
         self.name, self.panel, self.summary = f"{side} {distance.name}", distance.name, distance.summary
         self.higher_is_better = (side == "own") == distance.higher_is_closer
+        self.per_epoch = distance.per_epoch
 
     def compute(self, queries):
         return queries.measures[self.name].mean().item()
@@ -136,6 +142,8 @@ class Manhattan(Distance):
     # L1. It takes a query x target x dimension array (cdist builds it whole on MPS), so it is made this many elements at a time.
     name = "manhattan"
     elements = 2**26
+    # About 45 s an epoch for image_to_caption on an M1, its two searches on val and the train subset; the others take about 1 s.
+    per_epoch = False
 
     def between(self, queries, targets):
         rows = max(1, self.elements // targets.numel())
@@ -241,7 +249,7 @@ def panels():
     # {panel title: [metric names]} of every plotted metric, in METRICS order.
     titles = {}
     for metric in METRICS:
-        if metric.panel:
+        if metric.panel and metric.per_epoch:
             titles.setdefault(metric.panel, []).append(metric.name)
     return titles
 

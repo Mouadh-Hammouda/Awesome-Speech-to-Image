@@ -208,7 +208,7 @@ def train(setup, name):
         if any(spec.start for spec in setup.encoders.values()):
             print("before training", flush=True)
             with TrainingDisplay(0, 1, 0) as display:
-                print_results(display, setup, evaluate(model, val_data))
+                print_results(display, setup, evaluate(model, val_data, per_epoch=True))
 
     with TrainingDisplay(setup.epochs, start_epoch, steps_per_epoch) as display:
         for epoch in range(start_epoch, setup.epochs + 1):
@@ -221,8 +221,8 @@ def train(setup, name):
             train_loss = train_epoch(model, optimizer, scheduler, scaler, train_data, display)
             display.set_stage("eval")
             val_loss = validation_loss(model, val_data, val_batches)
-            results = evaluate(model, val_data)
-            train_results = evaluate(model, train_data, setup.train_eval_images) if setup.train_eval_images else None
+            results = evaluate(model, val_data, per_epoch=True)
+            train_results = evaluate(model, train_data, setup.train_eval_images, per_epoch=True) if setup.train_eval_images else None
             seconds = time.monotonic() - epoch_start
             temperatures = {pair: temperature().item() for pair, temperature in model.temperatures.items()}
             run.log(epoch, seconds, learning_rate, train_loss, temperatures, results, train_results, val_loss)

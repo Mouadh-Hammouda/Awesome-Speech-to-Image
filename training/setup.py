@@ -83,4 +83,5 @@ class Setup:
             assert query in self.encoders and target in self.encoders, f"search {query}->{target} uses an encoder the setup does not have"
         assert self.evaluate, "a setup needs at least one search to evaluate"
         assert find(self.select), f"unknown selection {self.select}"
+        assert find(self.select).per_epoch, f"{self.select} is not computed every epoch, so it cannot pick the best model"
         assert self.batch in BATCHES, f"unknown batch {self.batch}"

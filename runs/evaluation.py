@@ -33,7 +33,10 @@ def embed(model, data, modalities, image_count=None):
 class Search:
     # query -> target on a Split, from the embeddings of embed with the same image_count.
     # A query's own targets are as batches.Owner says. by_image judges a row -> row search by image instead: any caption of the clip's photo is its own.
-    def __init__(self, data, embeddings, query, target, image_count=None, by_image=False):
+    # per_epoch keeps to the metrics and distances computed every training epoch.
+    def __init__(self, data, embeddings, query, target, image_count=None, by_image=False, per_epoch=False):
+        self.distances = [distance for distance in DISTANCES if distance.per_epoch or not per_epoch]
+        self.measured_metrics = [metric for metric in METRICS if metric.per_epoch or not per_epoch]
         self.queries, self.targets = embeddings[query], embeddings[target]
         device = self.queries.device
         query_indices, target_indices = indices_of(data, query, image_count), indices_of(data, target, image_count)
@@ -72,7 +75,7 @@ class Search:
         # ("own <name>") and its mean to every other target ("other <name>").
         measured = {}
         everyone = torch.arange(len(self.queries), device=self.queries.device)
-        for distance in DISTANCES:
+        for distance in self.distances:
             positions = self._sample if distance.sampled else everyone
             prepared = distance.prepare(self.targets.float())
             own, other = [], []
@@ -102,7 +105,7 @@ class Search:
         for class_index, class_name in [(None, None), *enumerate(CLASS_NAMES)]:
             queries = self.group(class_index)
             if len(queries.rank):
-                metrics.update({key(metric.name, class_name): metric.compute(queries) for metric in METRICS})
+                metrics.update({key(metric.name, class_name): metric.compute(queries) for metric in self.measured_metrics})
         return metrics
 
     def confusion(self):
@@ -118,9 +121,10 @@ class Search:
 
 
 @torch.no_grad()
-def evaluate(model, data, image_count=None):
-    # The metrics of every search in the model's setup.evaluate, keyed by search name, on the first image_count images (all by default).
+def evaluate(model, data, image_count=None, per_epoch=False):
+    # The metrics of every search in the model's setup.evaluate, keyed by search name, on the first image_count images (all by
+    # default); per_epoch keeps to those computed after every training epoch.
     searches = model.setup.evaluate
     embeddings = embed(model, data, [modality for search in searches for modality in search], image_count)
-    return {search_name(search): Search(data, embeddings, *search, image_count).metrics() for search in searches}
+    return {search_name(search): Search(data, embeddings, *search, image_count, per_epoch=per_epoch).metrics() for search in searches}
 
