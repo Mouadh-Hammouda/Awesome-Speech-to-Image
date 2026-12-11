@@ -6,7 +6,8 @@ import argparse
 from dataset.classes import CLASSES
 from runs.run import Run
 from training.model import load_setup
-from training.trainer import evaluate_run, print_table
+from runs.metrics import print_table
+from training.trainer import evaluate_run
 
 
 def main():

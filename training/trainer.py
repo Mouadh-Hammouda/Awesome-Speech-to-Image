@@ -10,7 +10,8 @@ from tqdm import tqdm
 from dataset.split import Split
 from training.batches import epoch_batches
 from training.losses import contrastive
-from runs.evaluation import CLASS_NAMES, PRECISION_K, Search, describe, embed, evaluate, search_name
+from runs.evaluation import Search, embed, evaluate, search_name
+from runs.metrics import CLASS_NAMES, PRECISION_K, better, describe, formatted, print_table
 from training.model import Model, device, pair_name
 from runs.plots import plot_confusion, plot_run
 from runs.run import Run
@@ -130,39 +131,19 @@ def evaluate_run(model, val_data, train_data):
 
 
 def selection_score(setup, results):
-    # Higher is better; median rank, when chosen, has R@10 break its ties.
-    metrics = results[search_name(setup.evaluate[0])]
-    if setup.select == "median rank":
-        return (-metrics["median rank"], metrics["R@10"])
-    return (metrics[setup.select],)
+    # The first search's select metric, turned so that higher is better.
+    return better(setup.select, results[search_name(setup.evaluate[0])][setup.select])
 
 
 def describe_score(setup, score):
-    name = search_name(setup.evaluate[0])
-    return f"{name} " + (f"median rank {-score[0]:.0f}, R@10 {score[1]:.1f}" if setup.select == "median rank" else f"{setup.select} {score[0]:.1f}")
+    return f"{search_name(setup.evaluate[0])} {setup.select} {formatted(setup.select, better(setup.select, score))}"
 
 
 def print_results(display, setup, results, train_results=None):
     width = max(len(search_name(search)) for search in setup.evaluate)
     for name, metrics in results.items():
-        train = f" | train R@1 {train_results[name]['R@1']:.1f}" if train_results else ""
+        train = f" | train {setup.select} {formatted(setup.select, train_results[name][setup.select])}" if train_results else ""
         display.write(f"    {name:<{width}} {describe(metrics)}{train}")
-
-
-def print_table(results):
-    # Every metric of every search, one row per split and search; results is {split: {search: {metric: value}}}.
-    rows = [(split, search, metrics) for split, split_results in results.items() for search, metrics in split_results.items()]
-    names = list(dict.fromkeys(metric for *_, metrics in rows for metric in metrics))
-    def cell(metrics, metric):
-        value = metrics.get(metric)
-        return "-" if value is None else f"{value:.0f}" if metric == "median rank" else f"{value:.3f}" if metric.startswith(("own ", "other ")) or metric in ("MRR", "loss") else f"{value:.1f}"
-    header = ["split", "search", *names]
-    table = [header] + [[split, search, *(cell(metrics, metric) for metric in names)] for split, search, metrics in rows]
-    widths = [max(len(row[column]) for row in table) for column in range(len(header))]
-    for index, row in enumerate(table):
-        print("  ".join(value.ljust(width) if column < 2 else value.rjust(width) for column, (value, width) in enumerate(zip(row, widths))))
-        if index == 0:
-            print("  ".join("-" * width for width in widths))
 
 
 def build_optimizer(model, steps_per_epoch):

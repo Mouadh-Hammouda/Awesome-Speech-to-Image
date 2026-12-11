@@ -4,8 +4,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from runs.metrics import find
+
 BATCHES = ("images", "images, all rows", "rows")
-SELECTIONS = ("R@1", "R@5", "R@10", "median rank")
 
 
 @dataclass
@@ -51,8 +52,9 @@ class Setup:
     # (query, target) searches reported every epoch; the first one picks the best model.
     evaluate: list[tuple[str, str]]
     epochs: int
-    # The measure of the first evaluated search that picks the best model, one of SELECTIONS. Recall counts a query's
-    # own target: the exact row when both are rows, else its image (any caption of the image, from an image query).
+    # The metric of the first evaluated search that picks the best model: any in runs.metrics.METRICS, overall ("R@1")
+    # or over one class's queries ("CAT R@1"). Recall counts a query's own target: the exact row when both are rows,
+    # else its image (any caption of the image, from an image query).
     select: str = "R@1"
     # Stops after this many epochs without a new best model; None always runs every epoch.
     patience: int | None = None
@@ -80,5 +82,5 @@ class Setup:
         for query, target in self.evaluate:
             assert query in self.encoders and target in self.encoders, f"search {query}->{target} uses an encoder the setup does not have"
         assert self.evaluate, "a setup needs at least one search to evaluate"
-        assert self.select in SELECTIONS, f"unknown selection {self.select}"
+        assert find(self.select), f"unknown selection {self.select}"
         assert self.batch in BATCHES, f"unknown batch {self.batch}"

@@ -1,5 +1,6 @@
 """Every run under results/ in one table: its setup, encoders, and best val result (read back through runs.run.Results)."""
 
+from runs.metrics import describe
 from runs.run import RESULTS_DIR, Results, runs
 
 
@@ -17,8 +18,7 @@ def scores(best):
     # The best epoch and the result of the search that selected it.
     if best is None:
         return "    -  (no epoch yet)"
-    metrics = best.metrics
-    return f"{best.epoch:>5}  {best.search} R@1/5/10 {metrics['R@1']:.1f}/{metrics['R@5']:.1f}/{metrics['R@10']:.1f}, median rank {metrics['median rank']:.0f}"
+    return f"{best.epoch:>5}  {best.search} {describe(best.metrics)}"
 
 
 def row(run, name):

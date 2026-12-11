@@ -205,7 +205,7 @@ class Run:
         trained = {f"{modality}_encoder": model.encoders[modality].state_dict() for modality in model.trained()}
         ema = {"ema": model.ema.state_dict()} if model.ema is not None else {}
         torch.save({**trained, **ema, "temperatures": model.temperatures.state_dict(), "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(), "scaler": scaler.state_dict(),
-                    "epoch": epoch, "best_score": list(best_score), "best_epoch": best_epoch, "settings": describe_setup(self.setup)}, self.ready(self.checkpoint_file))
+                    "epoch": epoch, "best_score": best_score, "best_epoch": best_epoch, "settings": describe_setup(self.setup)}, self.ready(self.checkpoint_file))
 
     def resume(self, model, optimizer, scheduler, scaler):
         # The next epoch, the best score so far, and the epoch it was reached; None when there is no checkpoint to resume.
@@ -225,7 +225,7 @@ class Run:
         optimizer.load_state_dict(checkpoint["optimizer"])
         scheduler.load_state_dict(checkpoint["scheduler"])
         scaler.load_state_dict(checkpoint["scaler"])
-        return checkpoint["epoch"] + 1, tuple(checkpoint["best_score"]), checkpoint["best_epoch"]
+        return checkpoint["epoch"] + 1, checkpoint["best_score"], checkpoint["best_epoch"]
 
     def log(self, epoch, seconds, lr, loss, temperatures, val, train=None, val_loss=None):
         # Appends one epoch to training_metrics.csv; temperatures is {pair: value}, val and train are {search: {metric: value}}.

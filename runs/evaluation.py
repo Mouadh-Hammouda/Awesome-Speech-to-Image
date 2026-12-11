@@ -4,18 +4,11 @@ from functools import cached_property
 
 import torch
 
-from dataset.classes import CLASSES
+from runs.metrics import CLASS_NAMES, METRICS, PRECISION_K, Queries, key
 from training.batches import Owner
 
-RECALL_KS = (1, 5, 10)
-PRECISION_K = 10
-# People are in too many images to be informative.
-NOT_AVERAGED = {"PEOPLE"}
 # Queries are scored against all targets this many at a time, so 10,000 x 10,000 score matrices never sit in memory at once.
 CHUNK_SIZE = 2048
-# Distances from a query to its best own target and to the others, next to the cosine: Manhattan (L1), Euclidean (L2),
-# and Mahalanobis, which is Euclidean once the targets' covariance is the identity.
-DISTANCES = ("manhattan", "euclidean", "mahalanobis")
 # Added to the targets' covariance, relative to its mean variance: unit vectors leave it singular.
 RIDGE = 1e-3
 # The distances are averaged over at most this many evenly spaced queries (to every target): Manhattan has no matrix
@@ -23,7 +16,6 @@ RIDGE = 1e-3
 DISTANCE_QUERIES = 2000
 # Manhattan distance takes a query x target x dimension array (cdist builds it whole on MPS), so it is made this many elements at a time.
 MANHATTAN_ELEMENTS = 2**26
-CLASS_NAMES = list(CLASSES)
 
 
 def manhattan(queries, targets):
@@ -102,11 +94,15 @@ class Search:
         return {key: torch.cat([chunk[key] for chunk in chunks]) for key in chunks[0]}
 
     @cached_property
+    def _distance_sample(self):
+        # The positions of the DISTANCE_QUERIES evenly spaced queries the distances are taken on.
+        return torch.linspace(0, len(self.queries) - 1, min(DISTANCE_QUERIES, len(self.queries))).round().long().unique().to(self.queries.device)
+
+    @cached_property
     def _distances(self):
-        # Per sampled query (DISTANCE_QUERIES) and distance: the one to its nearest own target, and the mean to every other.
-        sample = torch.linspace(0, len(self.queries) - 1, min(DISTANCE_QUERIES, len(self.queries))).round().long().unique().to(self.queries.device)
+        # Per sampled query and distance: the one to its nearest own target, and the mean to every other.
         chunks = []
-        for queries in sample.split(CHUNK_SIZE):
+        for queries in self._distance_sample.split(CHUNK_SIZE):
             is_own = self.is_own(queries)
             others = (~is_own).sum(dim=1).clamp(min=1)
             chunk = {}
@@ -119,36 +115,21 @@ class Search:
     def ranks(self):
         return self._ranked["rank"]
 
-    def metrics(self, per_class=False):
-        # Recall and precision in percent. Class P@K is, per class, the share of its queries' top PRECISION_K targets
-        # that have the class too, averaged over the classes. per_class adds each class's queries, R@1, P@K and lift
-        # (P@K over the share of targets with the class, i.e. over chance), and the average lift.
-        ranked = self._ranked
-        rank, top = ranked["rank"], ranked["top"]
-        metrics = {f"R@{k}": 100.0 * (rank <= k).float().mean().item() for k in RECALL_KS}
-        metrics.update({"MRR": (1.0 / rank).mean().item(), "median rank": rank.float().median().item()})
-        measured = {**ranked, **self._distances}
-        metrics.update({f"{side} {name}": measured[f"{side} {name}"].mean().item() for name in ("cos", *DISTANCES) for side in ("own", "other")})
-        top_share = self.target_classes[top].float().mean(dim=1)
-        precisions, lifts = [], []
-        for index, name in enumerate(CLASS_NAMES):
-            queries = self.query_classes[:, index]
-            if not queries.any():
-                continue
-            precision = top_share[queries, index].mean().item()
-            averaged = name not in NOT_AVERAGED
-            if averaged:
-                precisions.append(precision)
-            if per_class:
-                lift = precision / self.target_classes[:, index].float().mean().item()
-                if averaged:
-                    lifts.append(lift)
-                metrics.update({f"{name} queries": int(queries.sum()), f"{name} R@1": 100.0 * (rank[queries] <= 1).float().mean().item(),
-                                f"{name} P@{PRECISION_K}": 100.0 * precision, f"{name} lift@{PRECISION_K}": lift})
-        if precisions:
-            metrics[f"class P@{PRECISION_K}"] = 100.0 * sum(precisions) / len(precisions)
-        if lifts:
-            metrics[f"class lift@{PRECISION_K}"] = sum(lifts) / len(lifts)
+    def group(self, class_index=None):
+        # The Queries of every query, or of those whose image has the class at class_index.
+        ranked, distances = self._ranked, self._distances
+        mask = torch.ones(len(self.queries), dtype=torch.bool, device=self.queries.device) if class_index is None else self.query_classes[:, class_index]
+        sampled = mask[self._distance_sample]
+        measures = {"own cos": ranked["own cos"][mask], "other cos": ranked["other cos"][mask], **{name: values[sampled] for name, values in distances.items()}}
+        return Queries(ranked["rank"][mask], ranked["top"][mask], self.query_classes[mask], self.target_classes, measures, class_index)
+
+    def metrics(self):
+        # Every metric of runs.metrics.METRICS, over all queries and over each class with queries, keyed by runs.metrics.key.
+        metrics = {}
+        for class_index, class_name in [(None, None), *enumerate(CLASS_NAMES)]:
+            queries = self.group(class_index)
+            if len(queries.rank):
+                metrics.update({key(metric.name, class_name): metric.compute(queries) for metric in METRICS})
         return metrics
 
     def confusion(self):
@@ -170,11 +151,3 @@ def evaluate(model, data, image_count=None):
     embeddings = embed(model, data, [modality for search in searches for modality in search], image_count)
     return {search_name(search): Search(data, embeddings, *search, image_count).metrics() for search in searches}
 
-
-def describe(metrics):
-    return (
-        "R@1/5/10 " + "/".join(f"{metrics[f'R@{k}']:.1f}" for k in RECALL_KS)
-        + f" | MRR {metrics['MRR']:.3f} | median rank {metrics['median rank']:.0f}"
-        + "".join(f" | {name} own {metrics[f'own {name}']:.3f} other {metrics[f'other {name}']:.3f}" for name in ("cos", *DISTANCES) if f"own {name}" in metrics)
-        + (f" | class P@{PRECISION_K} {metrics[f'class P@{PRECISION_K}']:.1f}" if f"class P@{PRECISION_K}" in metrics else "")
-    )

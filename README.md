@@ -77,6 +77,7 @@ Each setup writes into `results/<setup>/`:
 | `evaluation.csv` | The best model's searches on val and on a train subset, with each trained pair's loss |
 | `training_metrics.csv` | Every epoch's metrics |
 | `training_curves.png` | Those metrics plotted |
+| `training_curves_classes.png` | The first search's metrics per class |
 | `val_confusion_matrix.png` | Class confusion of the val search |
 | `run_config.json` | The setup the model was trained with |
 | `checkpoint.pt` | The last epoch, for resuming (not in git) |
@@ -123,7 +124,8 @@ training/
     trainer.py             Training loop, model selection, logging, checkpoint resume
 runs/
     run.py                 A run's results folder, and the trained model loaded from it
-    evaluation.py          Search metrics: recall, MRR, class precision
+    metrics.py             Every metric, declared once: add one there and it is logged, printed, plotted and selectable, overall and per class
+    evaluation.py          Scoring a search and computing the metrics over its queries
     plots.py               Training curves and confusion matrices
 search/                    Image index, microphone and result grid of the search windows
 setups/                    One file per setup
