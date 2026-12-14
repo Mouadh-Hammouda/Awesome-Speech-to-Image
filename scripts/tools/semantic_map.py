@@ -56,9 +56,9 @@ def map_classes():
 def image_map():
     # Text captions and images of a few classes in one map; hovering shows the photo and captions.
     class_names = map_classes()
-    model = load_trained(IMAGE_SETUP)
-    data, image_embeddings = model.embedded(SPLIT, "image")
-    output_file = model.output_file("image", f"{SPLIT}_semantic_map.png")
+    run = load_trained(IMAGE_SETUP)
+    data, image_embeddings = run.embedded(SPLIT, "image")
+    output_file = run.output_file("image", f"{SPLIT}_semantic_map.png")
 
     image_classes = [data.main_class_name(image) for image in range(len(data.image_ids))]
     kept = [image for image, name in enumerate(image_classes) if name in class_names]
@@ -79,8 +79,8 @@ def image_map():
 def speech_map():
     # Text captions and spoken captions of a few classes in one map; hovering shows the sentence.
     class_names = map_classes()
-    model = load_trained(SPEECH_SETUP)
-    data, output_file = model.split(SPLIT), model.output_file("audio", f"{SPLIT}_semantic_map.png")
+    run = load_trained(SPEECH_SETUP)
+    model, data, output_file = run.model, run.split(SPLIT), run.output_file("audio", f"{SPLIT}_semantic_map.png")
     names = [data.main_class_name(image) for image in data.caption_images.tolist()]
     rows = [row for row, name in enumerate(names) if name in class_names]
 

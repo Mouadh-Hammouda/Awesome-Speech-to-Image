@@ -4,18 +4,18 @@ import time
 
 import numpy as np
 import torch
-from core.dataset.layout import Layout, METADATA, SPLITS, require
+from core.dataset import layout
+from core.dataset.layout import METADATA, SPLITS, require
 from core.device import get_device
 from scripts.prepare import print_progress
-from models.bge_m3 import MEAN_FILE, CaptionTextEncoder, centre
+from models.bge_m3 import CaptionTextEncoder, centre
 
 BATCH_SIZE = 256
-LAYOUT = Layout()
 
 
 def read_captions(split):
-    require(METADATA, LAYOUT.metadata(split))
-    with open(LAYOUT.metadata(split), newline="") as file:
+    require(METADATA, layout.metadata(split))
+    with open(layout.metadata(split), newline="") as file:
         return [row["caption"] for row in csv.DictReader(file)]
 
 
@@ -31,12 +31,12 @@ def encode(text_encoder, captions, split):
 
 def main():
     text_encoder = CaptionTextEncoder(get_device())
-    LAYOUT.features.mkdir(parents=True, exist_ok=True)
+    layout.FEATURES_DIR.mkdir(parents=True, exist_ok=True)
     embeddings = {split: encode(text_encoder, read_captions(split), split) for split in SPLITS}
 
     # Centred with the train mean, which search and any later stage must reuse: it is saved next to the vectors.
     mean = embeddings["train"].mean(dim=0)
-    np.save(MEAN_FILE, mean.numpy())
+    np.save(layout.CAPTION_MEAN, mean.numpy())
     for split in SPLITS:
-        np.save(LAYOUT.full_captions(split), centre(embeddings[split], mean).numpy().astype(np.float32))
-        print(f"{split}: {tuple(embeddings[split].shape)} saved to {LAYOUT.full_captions(split)}")
+        np.save(layout.full_captions(split), centre(embeddings[split], mean).numpy().astype(np.float32))
+        print(f"{split}: {tuple(embeddings[split].shape)} saved to {layout.full_captions(split)}")

@@ -6,10 +6,10 @@ import numpy as np
 import soundfile
 import torch
 from core.dataset.audio import HOP_LENGTH, MAX_FRAMES, N_MELS, SAMPLE_RATE, log_mel
-from core.dataset.layout import Layout, METADATA, SPLITS, require
+from core.dataset import layout
+from core.dataset.layout import METADATA, SPLITS, require
 from scripts.prepare import print_progress
 
-LAYOUT = Layout()
 
 
 def frame_count(path):
@@ -27,11 +27,11 @@ def load_clip(path):
 
 def cache_split(split, pool):
     # Row i of the metadata is clip i; all clips go end to end in one array, with the start of each saved beside it.
-    require(METADATA, LAYOUT.metadata(split))
-    with open(LAYOUT.metadata(split), newline="") as file:
-        paths = [LAYOUT.wav(split, row["audio_filename"]) for row in csv.DictReader(file)]
+    require(METADATA, layout.metadata(split))
+    with open(layout.metadata(split), newline="") as file:
+        paths = [layout.wav(split, row["audio_filename"]) for row in csv.DictReader(file)]
     offsets = np.concatenate([[0], np.cumsum(pool.map(frame_count, paths, chunksize=256))])
-    mels_file, offsets_file = LAYOUT.audio(split)
+    mels_file, offsets_file = layout.audio(split)
     mels = np.lib.format.open_memmap(mels_file, mode="w+", dtype=np.float16, shape=(int(offsets[-1]), N_MELS))
     start_time = time.monotonic()
     for index, clip in enumerate(pool.imap(load_clip, paths, chunksize=32)):
@@ -46,7 +46,7 @@ def cache_split(split, pool):
 
 def main():
     # Caches every split with one worker per core.
-    LAYOUT.features.mkdir(parents=True, exist_ok=True)
+    layout.FEATURES_DIR.mkdir(parents=True, exist_ok=True)
     with Pool(initializer=torch.set_num_threads, initargs=(1,)) as pool:
         for split in SPLITS:
             cache_split(split, pool)

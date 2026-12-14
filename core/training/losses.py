@@ -30,13 +30,13 @@ def one_way(scores, positive, left_out):
     return (scores.logsumexp(dim=1) - scores.masked_fill(~positive, float("-inf")).logsumexp(dim=1)).mean()
 
 
-def contrastive(first, second, owner, temperature, symmetric=True, cosine_weight=0.0):
-    # owner (a batches.Owner) says which second inputs are each first input's own, and which are left out.
+def contrastive(first, second, owner, temperature, pair):
+    # The loss of a setups.Pair; owner (a batches.Owner) says which second inputs are each first input's own, and which are left out.
     cosines = first.float() @ second.float().T
     positive, left_out = owner.own(), owner.left_out()
     loss = one_way(cosines / temperature, positive, left_out)
-    if symmetric:
+    if pair.symmetric:
         loss = (loss + one_way(cosines.T / temperature, positive.T, left_out.T)) / 2
-    if cosine_weight:
-        loss = loss + cosine_weight * (1 - (cosines * positive).sum(dim=1) / positive.sum(dim=1)).mean()
+    if pair.cosine_weight:
+        loss = loss + pair.cosine_weight * (1 - (cosines * positive).sum(dim=1) / positive.sum(dim=1)).mean()
     return loss

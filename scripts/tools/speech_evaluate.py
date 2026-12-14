@@ -13,8 +13,8 @@ MODEL_SETUP = "speech_to_caption"
 @torch.no_grad()
 def main():
     # Speech -> caption metrics of the trained audio CNN, overall and per class, and the class confusion matrix; the image CNN is not used.
-    model = load_trained(MODEL_SETUP)
-    data = model.split(SPLIT)
+    run = load_trained(MODEL_SETUP)
+    model, data = run.model, run.split(SPLIT)
     embeddings = embed(model, data, ("audio", "text"))
     search = Search(data, embeddings, "audio", "text")
     same_photo = Search(data, embeddings, "audio", "text", by_image=True)
@@ -25,7 +25,7 @@ def main():
     print(f"class P@{PRECISION_K}: share of the top {PRECISION_K} captions whose photo has the class too, averaged over the classes but {', '.join(sorted(NOT_AVERAGED))}\n")
     print_table({SPLIT: {"own caption": search.metrics(), "same photo": same_photo.metrics()}}, labels=("split", "target"))
 
-    output_file = model.output_file("audio", f"{SPLIT}_speech_confusion_matrix.png")
+    output_file = run.output_file("audio", f"{SPLIT}_speech_confusion_matrix.png")
     plot_confusion(search.confusion(), [*CLASS_NAMES, "OTHER"], output_file, f"{SPLIT}: classes of each clip's top-{PRECISION_K} captions (speech -> caption)")
     print(f"\nwrote {output_file}")
 

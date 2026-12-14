@@ -66,9 +66,13 @@ class Model(nn.Module):
     def frozen(self):
         return [modality for modality, spec in self.setup.encoders.items() if spec.frozen]
 
+    def has_weights(self, modality):
+        # The stored caption vectors' encoder has none.
+        return any(True for _ in self.encoders[modality].parameters())
+
     def trained(self):
-        # Frozen encoders and those without weights (the stored caption vectors) are never trained.
-        return [modality for modality, spec in self.setup.encoders.items() if not spec.frozen and any(True for _ in self.encoders[modality].parameters())]
+        # Frozen encoders and those without weights are never trained.
+        return [modality for modality, spec in self.setup.encoders.items() if not spec.frozen and self.has_weights(modality)]
 
     def keep_average(self, decay):
         self.ema = nn.ModuleDict({modality: AveragedModel(self.encoders[modality], multi_avg_fn=warmed_up_average(decay), use_buffers=True) for modality in self.trained()})

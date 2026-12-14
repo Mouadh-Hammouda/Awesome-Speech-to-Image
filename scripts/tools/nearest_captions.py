@@ -15,8 +15,8 @@ SEED = 0
 @torch.no_grad()
 def main():
     # For some clips: what was said, and the captions the clip lands closest to (✓ its own caption, ≈ another caption of the same photo).
-    model = load_trained(MODEL_SETUP)
-    data = model.split(SPLIT)
+    run = load_trained(MODEL_SETUP)
+    model, data = run.model, run.split(SPLIT)
     embeddings = embed(model, data, ("audio", "text"))
     search, same_photo = Search(data, embeddings, "audio", "text"), Search(data, embeddings, "audio", "text", by_image=True)
     ranks = search.ranks().cpu()

@@ -6,15 +6,15 @@ from multiprocessing import Pool
 
 import numpy as np
 from PIL import Image
-from core.dataset.layout import CACHE_SIZE, Layout, METADATA, SPLITS, require
+from core.dataset import layout
+from core.dataset.layout import CACHE_SIZE, METADATA, SPLITS, require
 from scripts.prepare import print_progress
 
-LAYOUT = Layout()
 
 
 def read_image_ids(split):
-    require(METADATA, LAYOUT.metadata(split))
-    with open(LAYOUT.metadata(split), newline="") as file:
+    require(METADATA, layout.metadata(split))
+    with open(layout.metadata(split), newline="") as file:
         return sorted({row["image_id"] for row in csv.DictReader(file)})
 
 
@@ -27,8 +27,8 @@ def load_image(path, size):
 
 def cache_split(split, pool):
     image_ids = read_image_ids(split)
-    paths = [LAYOUT.image(split, image_id) for image_id in image_ids]
-    images_file = LAYOUT.images(split)
+    paths = [layout.image(split, image_id) for image_id in image_ids]
+    images_file = layout.images(split)
     images = np.lib.format.open_memmap(images_file, mode="w+", dtype=np.uint8, shape=(len(paths), 3, CACHE_SIZE, CACHE_SIZE))
     start_time = time.monotonic()
     for index, image in enumerate(pool.imap(partial(load_image, size=CACHE_SIZE), paths, chunksize=64), start=1):
@@ -37,12 +37,12 @@ def cache_split(split, pool):
             print_progress(f"{split} {CACHE_SIZE}px", index, len(paths), start_time)
     print()
     images.flush()
-    LAYOUT.image_ids(split).write_text("\n".join(image_ids) + "\n")
+    layout.image_ids(split).write_text("\n".join(image_ids) + "\n")
     print(f"{split}: {images.shape} saved to {images_file}")
 
 
 def main():
-    LAYOUT.features.mkdir(parents=True, exist_ok=True)
+    layout.FEATURES_DIR.mkdir(parents=True, exist_ok=True)
     with Pool() as pool:
         for split in SPLITS:
             cache_split(split, pool)

@@ -124,7 +124,7 @@ Everything you edit is at the top level. `core/` is the machinery and should not
 - **Tune a setup:** add a `TUNE(trial, setup)` to its file, like the one in `setups/image_test.py`, and run `python3 -m scripts.tune <file name>`.
 - **Tune a model's shape:** give the model's class arguments, like `plain_cnn`'s `channels`, `convs_per_block`, `head` and `dropout`, and set them from a setup's `Encoder(options=...)`, by hand or in `TUNE`.
 - **New model:** add a file to `models/` with an `nn.Module` that returns `EMBEDDING_SIZE`-d vectors. Then add one line to `ARCHITECTURES` in `models/__init__.py` and name it in a setup's `Encoder`.
-- **New metric:** compute it in `search_metrics` in `metrics.py` and add its name to `NAMES`. It is then logged, printed, plotted, computed per class and usable as a setup's `select`. If needed, give it a `FORMATS` entry or put it in `LOWER_IS_BETTER`.
+- **New metric:** compute it in `search_metrics` in `metrics.py` and add a `Metric` for it to `METRICS`, which also says how it is formatted, whether lower is better, and whether it is in the summary. It is then logged, printed, plotted, computed per class and usable as a setup's `select`.
 - **New distance:** one function and one `DISTANCES` entry in `metrics.py`, logged as "own" and "other".
 - **New augmentation:** a function in `augmentations.py`, named as an `Encoder`'s `augment`.
 
@@ -140,11 +140,10 @@ scripts/
     train.py               Trains one setup
     tune.py                Searches a setup's settings with Optuna
     evaluate.py            Evaluates a saved setup
-    search.py              The search windows
+    search.py              The search windows, with their image index, microphone and result grid
     tools/                 Diagnostics of trained models and runs
 core/                      The machinery
     dataset/               Prepared data files, splits, classes, and how each modality is loaded and encoded
     training/              Setups' models together, batches, the contrastive loss, and the training loop
     runs/                  Results folders, evaluation, metric tables and plots
-    search/                Image index, microphone and result grid of the search windows
 ```

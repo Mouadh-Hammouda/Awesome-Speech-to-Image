@@ -1,9 +1,10 @@
-"""Prepared data layout: the name of every file the data steps write and Split reads, under one data root."""
+"""Prepared data layout: the name of every file the data steps write and Split reads, under data/."""
 
 from pathlib import Path
 
-# The default root of the prepared data.
 DATA_DIR = Path("data")
+RAW_DIR = DATA_DIR / "raw"
+FEATURES_DIR = DATA_DIR / "features"
 SPLITS = ["train", "val"]
 # Images are cached larger than the CNN input, so random crops keep detail.
 CACHE_SIZE = 224
@@ -30,53 +31,65 @@ def require(step, *files):
             raise SystemExit(f"{file} is missing: run {command(step)} first.")
 
 
-class Layout:
-    def __init__(self, root=DATA_DIR):
-        self.root = Path(root)
-        self.raw = self.root / "raw"
-        self.features = self.root / "features"
+# DOWNLOAD: the SpokenCOCO captions, and every split's wav files and images.
+def spoken_coco(split):
+    return RAW_DIR / f"SpokenCOCO_{split}.json"
 
-    # DOWNLOAD: the SpokenCOCO captions, and every split's wav files and images.
-    def spoken_coco(self, split):
-        return self.raw / f"SpokenCOCO_{split}.json"
 
-    def raw_folder(self, split):
-        return self.raw / split
+def raw_folder(split):
+    return RAW_DIR / split
 
-    def image(self, split, image_id):
-        return self.raw / split / f"{image_id}.jpg"
 
-    def wav(self, split, audio_filename):
-        return self.raw / split / audio_filename
+def image(split, image_id):
+    return RAW_DIR / split / f"{image_id}.jpg"
 
-    # METADATA: one row per spoken caption.
-    def metadata(self, split):
-        return self.root / f"{split}_meta.csv"
 
-    # IMAGES: every image at CACHE_SIZE in one uint8 array, and the image id of each.
-    def image_ids(self, split):
-        return self.features / f"{split}_image_ids.txt"
+def wav(split, audio_filename):
+    return RAW_DIR / split / audio_filename
 
-    def images(self, split):
-        return self.features / f"{split}_images_{CACHE_SIZE}.npy"
 
-    # CAPTIONS: the centred BGE-M3 vector of every row, and the train mean they were centred with.
-    def full_captions(self, split):
-        return self.features / f"{split}_text.npy"
+# METADATA: one row per spoken caption.
+def metadata(split):
+    return DATA_DIR / f"{split}_meta.csv"
 
-    @property
-    def caption_mean(self):
-        return self.features / "caption_mean.npy"
 
-    # REDUCED_CAPTIONS: the caption vectors reduced to EMBEDDING_SIZE, and the PCA that reduced them.
-    # The size is in the name, so these never mix with the full BGE-M3 vectors.
-    def captions(self, split):
-        return self.features / f"{split}_text_{EMBEDDING_SIZE}.npy"
+# IMAGES: every image at CACHE_SIZE in one uint8 array, and the image id of each.
+def image_ids(split):
+    return FEATURES_DIR / f"{split}_image_ids.txt"
 
-    @property
-    def caption_pca(self):
-        return self.features / f"caption_pca_{EMBEDDING_SIZE}.npy"
 
-    # AUDIO: all frames of a split's clips end to end in one array, and where each clip starts in it.
-    def audio(self, split):
-        return self.features / f"{split}_audio_mels.npy", self.features / f"{split}_audio_offsets.npy"
+def images(split):
+    return FEATURES_DIR / f"{split}_images_{CACHE_SIZE}.npy"
+
+
+# CAPTIONS: the centred BGE-M3 vector of every row, and the train mean they were centred with.
+def full_captions(split):
+    return FEATURES_DIR / f"{split}_text.npy"
+
+
+CAPTION_MEAN = FEATURES_DIR / "caption_mean.npy"
+
+
+# REDUCED_CAPTIONS: the caption vectors reduced to EMBEDDING_SIZE, and the PCA that reduced them.
+# The size is in the name, so these never mix with the full BGE-M3 vectors.
+def captions(split):
+    return FEATURES_DIR / f"{split}_text_{EMBEDDING_SIZE}.npy"
+
+
+CAPTION_PCA = FEATURES_DIR / f"caption_pca_{EMBEDDING_SIZE}.npy"
+
+
+# AUDIO: all frames of a split's clips end to end in one array, and where each clip starts in it.
+def audio(split):
+    return FEATURES_DIR / f"{split}_audio_mels.npy", FEATURES_DIR / f"{split}_audio_offsets.npy"
+
+
+# The files each step writes; once all of them exist the step is done.
+OUTPUTS = {
+    DOWNLOAD: [spoken_coco(split) for split in SPLITS],
+    METADATA: [metadata(split) for split in SPLITS],
+    IMAGES: [file for split in SPLITS for file in (image_ids(split), images(split))],
+    CAPTIONS: [*(full_captions(split) for split in SPLITS), CAPTION_MEAN],
+    REDUCED_CAPTIONS: [*(captions(split) for split in SPLITS), CAPTION_PCA],
+    AUDIO: [file for split in SPLITS for file in audio(split)],
+}

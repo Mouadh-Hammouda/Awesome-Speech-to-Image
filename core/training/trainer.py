@@ -58,14 +58,20 @@ class TrainingDisplay:
         self.bar.update()
 
 
+def batch_losses(model, data, batch, training=False):
+    # The loss of each pair of the setup on one batch, keyed by pair_name; in training augmented, by the trained encoders.
+    pairs = model.setup.pairs
+    paired = dict.fromkeys(modality for pair in pairs for modality in (pair.first, pair.second))
+    embeddings = {modality: model.embed(modality, data.inputs(modality, batch.indices(modality)), training) for modality in paired}
+    return {pair_name(pair): contrastive(embeddings[pair.first], embeddings[pair.second], batch.owner(pair.first, pair.second, device), model.temperature(pair), pair) for pair in pairs}
+
+
 def train_epoch(model, optimizer, scheduler, scaler, data, display):
     setup = model.setup
     model.train()
-    paired = list(dict.fromkeys(modality for pair in setup.pairs for modality in (pair.first, pair.second)))
     batches, total_loss = epoch_batches(setup, data), 0.0
     for step, batch in enumerate(batches, start=1):
-        embeddings = {modality: model.embed(modality, data.inputs(modality, batch.indices(modality)), training=True) for modality in paired}
-        loss = sum(contrastive(embeddings[pair.first], embeddings[pair.second], batch.owner(pair.first, pair.second, device), model.temperature(pair), pair.symmetric, pair.cosine_weight) for pair in setup.pairs)
+        loss = sum(batch_losses(model, data, batch, training=True).values())
         optimizer.zero_grad(set_to_none=True)
         scaler.scale(loss).backward()
         if setup.clip_norm is not None:
@@ -86,21 +92,14 @@ def train_epoch(model, optimizer, scheduler, scaler, data, display):
 def pair_losses(model, data, batches):
     # The training loss of each pair, keyed by pair_name, on these batches, by the evaluated encoders without augmentation;
     # NaN when there is no full batch.
-    setup, was_training = model.setup, model.training
+    was_training = model.training
     model.eval()
-    paired = list(dict.fromkeys(modality for pair in setup.pairs for modality in (pair.first, pair.second)))
-    totals = {pair_name(pair): 0.0 for pair in setup.pairs}
+    totals = {pair_name(pair): 0.0 for pair in model.setup.pairs}
     for batch in batches:
-        embeddings = {modality: model.embed(modality, data.inputs(modality, batch.indices(modality))) for modality in paired}
-        for pair in setup.pairs:
-            totals[pair_name(pair)] += contrastive(embeddings[pair.first], embeddings[pair.second], batch.owner(pair.first, pair.second, device), model.temperature(pair), pair.symmetric, pair.cosine_weight).item()
+        for name, loss in batch_losses(model, data, batch).items():
+            totals[name] += loss.item()
     model.train(was_training)
     return {name: total / len(batches) if batches else float("nan") for name, total in totals.items()}
-
-
-def validation_loss(model, data, batches):
-    # The training loss, all pairs added, on val batches without augmentation.
-    return sum(pair_losses(model, data, batches).values())
 
 
 def fixed_batches(setup, data, image_count=None):
@@ -223,12 +222,12 @@ def train(setup, name, on_epoch=None):
             epoch_start, learning_rate = time.monotonic(), scheduler.get_last_lr()[0]
             train_loss = train_epoch(model, optimizer, scheduler, scaler, train_data, display)
             display.set_stage("eval")
-            val_loss = validation_loss(model, val_data, val_batches)
+            val_loss = sum(pair_losses(model, val_data, val_batches).values())
             results = evaluate(model, val_data, per_epoch=True)
             train_results = evaluate(model, train_data, setup.train_eval_images, per_epoch=True) if setup.train_eval_images else None
             seconds = time.monotonic() - epoch_start
             temperatures = {pair: temperature().item() for pair, temperature in model.temperatures.items()}
-            run.log(epoch, seconds, learning_rate, train_loss, temperatures, results, train_results, val_loss)
+            run.log(epoch, seconds, learning_rate, train_loss, val_loss, temperatures, results, train_results)
             plot_run(run)
 
             display.write(f"epoch {epoch}/{setup.epochs} | {seconds:.0f}s | lr {learning_rate:.2e} | loss train {train_loss:.3f} val {val_loss:.3f}" + "".join(f" | temperature {pair} {value:.4f}" for pair, value in temperatures.items()))

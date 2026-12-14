@@ -5,8 +5,7 @@ import math
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 
-from metrics import FORMATS
-from core.runs.report import CLASS_NAMES, PANELS, higher_is_better, key
+from core.runs.report import CLASS_NAMES, PANELS, formatted, key, metric
 from core.runs.run import column
 
 STYLES = ("-", "--", ":", "-.")
@@ -73,11 +72,11 @@ def plot_runs(runs, output_file):
         # The best epoch, by the first search's val select metric.
         values = run_panels[1][1][0][0]
         if values:
-            pick = max if higher_is_better(select) else min
+            pick = min if metric(select).lower_is_better else max
             best = pick(range(len(epochs)), key=lambda row: values[row])
             colour = f"C{run_index}" if len(runs) > 1 else "C0"
             axes[1].plot(epochs[best], values[best], "o", color=colour)
-            axes[1].annotate(f"{values[best]:{FORMATS.get(select, '.3f')}} (epoch {epochs[best]:.0f})", (epochs[best], values[best]), textcoords="offset points", xytext=(0, 6), ha="center", fontsize=8, color=colour)
+            axes[1].annotate(f"{formatted(select, values[best])} (epoch {epochs[best]:.0f})", (epochs[best], values[best]), textcoords="offset points", xytext=(0, 6), ha="center", fontsize=8, color=colour)
     finish(axes, titles, lambda axis: len(axis.get_legend_handles_labels()[0]) > 1 or (axis.get_legend_handles_labels()[0] and len(runs) > 1))
     if len(runs) > 1:
         handles = [Line2D([], [], color=f"C{index}", linewidth=2, label=str(run.folder)) for index, run in enumerate(runs)]

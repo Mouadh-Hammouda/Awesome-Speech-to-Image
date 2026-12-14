@@ -2,15 +2,18 @@
 
 import argparse
 import random
+import textwrap
 
 import matplotlib.pyplot as plt
+import numpy as np
+import sounddevice
 import torch
+import torchaudio
 from matplotlib.widgets import Button, RadioButtons, TextBox
+from PIL import Image, ImageOps
+
 from core.dataset.audio import HOP_LENGTH, MAX_FRAMES, SAMPLE_RATE
 from core.runs.run import load_trained
-from core.search.image_index import ImageIndex
-from core.search.microphone import Recorder, trim_silence
-from core.search.result_grid import make_window, set_status, show_results
 
 # The training setup to search by speech with: any with an audio and an image encoder, e.g. speech_to_image_tuned.
 SPEECH_SETUP = "speech_to_image"
@@ -22,6 +25,118 @@ SEARCH_SPLITS = ("val", "train")
 TOP_K = 10
 # Shorter or quieter recordings are not searched.
 MIN_SECONDS = 0.3
+# Frames quieter than this share of the loudest one are trimmed from both ends of a recording.
+SILENCE_THRESHOLD = 0.05
+SILENCE_FRAME_SECONDS = 0.02
+GRID_ROWS, GRID_COLUMNS = 2, 5
+THUMBNAIL_SIZE = 256
+
+
+def trim_silence(audio):
+    # The recording starts before and ends after the speech, while the button is held.
+    frame = int(SILENCE_FRAME_SECONDS * SAMPLE_RATE)
+    frames = audio[:len(audio) // frame * frame].reshape(-1, frame)
+    if len(frames) == 0:
+        return audio
+    loudness = frames.pow(2).mean(dim=1).sqrt()
+    loud = (loudness > SILENCE_THRESHOLD * loudness.max()).nonzero().flatten()
+    return audio[loud[0] * frame:(loud[-1] + 1) * frame]
+
+
+class Recorder:
+    def __init__(self):
+        self.sample_rate = int(sounddevice.query_devices(kind="input")["default_samplerate"])
+        self.chunks = []
+        self.stream = None
+
+    def start(self):
+        self.chunks = []
+        self.stream = sounddevice.InputStream(samplerate=self.sample_rate, channels=1, dtype="float32", callback=lambda data, *_: self.chunks.append(data.copy()))
+        self.stream.start()
+
+    def stop(self):
+        # Returns the mono recording at SAMPLE_RATE.
+        self.stream.stop()
+        self.stream.close()
+        self.stream = None
+        if not self.chunks:
+            return torch.zeros(0)
+        audio = torch.from_numpy(np.concatenate(self.chunks)[:, 0])
+        return torchaudio.functional.resample(audio, self.sample_rate, SAMPLE_RATE)
+
+
+class ImageIndex:
+    # A split is embedded (or read from the run's embeddings cache) the first time it is searched or loaded.
+    def __init__(self, run):
+        self.run = run
+        self.splits = {}
+
+    def loaded(self, split):
+        return split in self.splits
+
+    @torch.no_grad()
+    def load(self, split):
+        # The Split of the images the model was trained on (all of them for None), and their unit embeddings.
+        if split not in self.splits:
+            self.splits[split] = self.run.embedded(split, "image")
+        return self.splits[split]
+
+    @torch.no_grad()
+    def search(self, query, split, k):
+        # The Split, and the k images closest to a unit query embedding with their cosine scores, best first.
+        data, embeddings = self.load(split)
+        top_scores, top_images = (embeddings @ query.to(embeddings.device)).topk(min(k, len(embeddings)))
+        return data, top_images.tolist(), top_scores.tolist()
+
+    @torch.no_grad()
+    def rank(self, query, split, image):
+        # The rank, from 1, of one image of a split for a unit query embedding.
+        _, embeddings = self.load(split)
+        scores = embeddings @ query.to(embeddings.device)
+        return int((scores > scores[image]).sum()) + 1
+
+
+def make_window(title, prompt):
+    # A window with the empty result grid and room at the bottom for the controls.
+    figure, axes = plt.subplots(GRID_ROWS, GRID_COLUMNS, figsize=(16, 9))
+    figure.canvas.manager.set_window_title(title)
+    figure.subplots_adjust(left=0.01, right=0.99, top=0.9, bottom=0.18, wspace=0.04, hspace=0.32)
+    clear(axes)
+    figure.suptitle(prompt, fontsize=14)
+    return figure, axes
+
+
+def clear(axes):
+    # Empties every cell of the grid.
+    for axis in axes.flat:
+        axis.clear()
+        axis.axis("off")
+
+
+def show_results(axes, data, images, scores, correct=None):
+    # Square thumbnails of some images of a Split, with rank and score above and the image's first caption below.
+    # The image at index correct, if shown, is framed and titled in green.
+    clear(axes)
+    for rank, (axis, image, score) in enumerate(zip(axes.flat, images, scores), start=1):
+        axis.imshow(ImageOps.fit(Image.open(data.image_files[image]).convert("RGB"), (THUMBNAIL_SIZE, THUMBNAIL_SIZE)))
+        hit = image == correct
+        axis.set_title(f"#{rank}   {score:.3f}" + ("   correct" if hit else ""), fontsize=10, fontweight="bold" if rank == 1 or hit else "normal", color="green" if hit else "black")
+        if hit:
+            axis.axis("on")
+            axis.set_xticks([])
+            axis.set_yticks([])
+            for spine in axis.spines.values():
+                spine.set_color("green")
+                spine.set_linewidth(4)
+        texts = data.image_texts(image)
+        axis.text(0.5, -0.03, textwrap.fill(texts[0] if texts else "", 38), transform=axis.transAxes, ha="center", va="top", fontsize=7.5, color="dimgray")
+
+
+def show_status(figure, text):
+    # Shows a message at the top and redraws at once, also inside a long-running callback.
+    figure.suptitle(text, fontsize=14)
+    figure.canvas.draw()
+    figure.canvas.flush_events()
 
 
 def main():
@@ -37,9 +152,10 @@ def speech_search():
     # A window with a button: hold it and describe a picture, release, and the closest images are shown.
     # A second button searches with a random spoken caption of the split instead, and marks the image it describes.
     print("Loading model and images...", flush=True)
-    model = load_trained(SPEECH_SETUP, MODEL_CLASSES)
+    run = load_trained(SPEECH_SETUP, MODEL_CLASSES)
+    model = run.model
     # Fetched the first time each split is selected, so startup only pays for the first one.
-    index = ImageIndex(model)
+    index = ImageIndex(run)
     index.load(SEARCH_SPLITS[0])
     recorder = Recorder()
     # The last query's embedding, and for a random caption its split and the index of the image it describes.
@@ -139,8 +255,9 @@ def speech_search():
 def caption_search():
     # A window with a caption box: type a caption, press Enter, and the closest images are shown.
     print("Loading model...", flush=True)
-    model = load_trained(CAPTION_SETUP, MODEL_CLASSES)
-    index = ImageIndex(model)
+    run = load_trained(CAPTION_SETUP, MODEL_CLASSES)
+    model = run.model
+    index = ImageIndex(run)
     index.load(SEARCH_SPLITS[0])
 
     figure, axes = make_window("Caption search", "Type a caption below and press Enter")
@@ -155,14 +272,14 @@ def caption_search():
             return
         split = split_buttons.value_selected
         show_results(axes, *index.search(model.embed_query("text", caption), split, TOP_K))
-        set_status(figure, f"{split}: {caption}")
+        show_status(figure, f"{split}: {caption}")
 
     def change_split(split):
         # Loads a split the first time it is chosen, then repeats the search there.
         if not index.loaded(split):
-            set_status(figure, f"Loading {split} images...")
+            show_status(figure, f"Loading {split} images...")
             index.load(split)
-            set_status(figure, f"{split} ready, type a caption below and press Enter")
+            show_status(figure, f"{split} ready, type a caption below and press Enter")
         search(text_box.text)
         text_box.begin_typing()
 

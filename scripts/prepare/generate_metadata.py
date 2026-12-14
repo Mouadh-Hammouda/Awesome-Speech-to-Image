@@ -2,15 +2,15 @@ import csv
 import json
 from pathlib import Path
 
-from core.dataset.layout import DOWNLOAD, Layout, SPLITS, require
+from core.dataset import layout
+from core.dataset.layout import DOWNLOAD, SPLITS, require
 
-LAYOUT = Layout()
 
 
 def read_captions(split):
     # Same (image_id, caption_number) naming as scripts/prepare/download_raw_dataset.py.
-    require(DOWNLOAD, LAYOUT.spoken_coco(split))
-    with open(LAYOUT.spoken_coco(split)) as file:
+    require(DOWNLOAD, layout.spoken_coco(split))
+    with open(layout.spoken_coco(split)) as file:
         image_entries = json.load(file)["data"]
     return {
         f"{Path(image_entry['image']).stem[-12:]}_{caption_number}": caption["text"]
@@ -22,8 +22,8 @@ def read_captions(split):
 def write_metadata(split):
     captions = read_captions(split)
     # Same sorted wav order as extract_sense_features.py, so row i matches row i of {split}_x.npy.
-    wav_files = sorted(LAYOUT.raw_folder(split).glob("*.wav"))
-    with open(LAYOUT.metadata(split), "w", newline="") as file:
+    wav_files = sorted(layout.raw_folder(split).glob("*.wav"))
+    with open(layout.metadata(split), "w", newline="") as file:
         writer = csv.writer(file)
         writer.writerow(["row", "audio_filename", "image_id", "caption"])
         for row, wav_file in enumerate(wav_files):

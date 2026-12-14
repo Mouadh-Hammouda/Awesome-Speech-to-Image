@@ -4,12 +4,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 from transformers import AutoModel, AutoTokenizer
 
-from core.dataset.layout import CAPTIONS, EMBEDDING_SIZE, REDUCED_CAPTIONS, Layout, require
+from core.dataset.layout import CAPTION_MEAN, CAPTION_PCA, CAPTIONS, EMBEDDING_SIZE, REDUCED_CAPTIONS, require
 
 TEXT_MODEL = "BAAI/bge-m3"
 MAX_TOKENS = 128
-MEAN_FILE = Layout().caption_mean
-PCA_FILE = Layout().caption_pca
 
 
 def centre(embeddings, mean):
@@ -59,7 +57,7 @@ class CaptionTextEncoder:
 
     def embed(self, captions):
         # The vectors used for training and search: encoded, centred with the saved train mean, then reduced with the saved PCA.
-        require(CAPTIONS, MEAN_FILE)
-        require(REDUCED_CAPTIONS, PCA_FILE)
-        centred = centre(self.encode(captions), torch.from_numpy(np.load(MEAN_FILE)))
-        return project(centred, torch.from_numpy(np.load(PCA_FILE)))
+        require(CAPTIONS, CAPTION_MEAN)
+        require(REDUCED_CAPTIONS, CAPTION_PCA)
+        centred = centre(self.encode(captions), torch.from_numpy(np.load(CAPTION_MEAN)))
+        return project(centred, torch.from_numpy(np.load(CAPTION_PCA)))

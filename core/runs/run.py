@@ -29,22 +29,13 @@ def describe_setup(setup):
         if isinstance(value, (list, tuple)):
             return [plain(item) for item in value]
         return value if isinstance(value, (int, float, str, bool, type(None))) else str(value)
-    described = plain(dataclasses.asdict(setup))
-    # An encoder without options is described as before they existed, so older checkpoints still resume.
-    for encoder in described["encoders"].values():
-        if not encoder["options"]:
-            del encoder["options"]
-    return described
+    return plain(dataclasses.asdict(setup))
 
 
 def encoder_weights(checkpoint, modality, file):
     if f"{modality}_encoder" not in checkpoint:
         raise SystemExit(f"{file} holds no {modality} encoder")
     return checkpoint[f"{modality}_encoder"]
-
-
-def has_weights(encoder):
-    return any(True for _ in encoder.parameters())
 
 
 def column(split, search, metric):
@@ -95,10 +86,14 @@ def runs(file_name):
 
 class Run(Results):
     # One results folder, with the setup that writes it: a setup trained on classes (None for all of them) gets its own,
-    # e.g. cat_dog/ under setup.output.
+    # e.g. cat_dog/ under setup.output. Once load has run, also the trained model, the Splits of its classes, their
+    # cached embeddings, and where results about one of its encoders go.
     def __init__(self, setup, name, classes=None):
         super().__init__(setup.output if classes is None else setup.output / class_suffix(classes))
         self.setup, self.name, self.classes = setup, name, classes
+        self.model = None
+        # The file each encoder's weights were loaded from, set by load.
+        self.sources = {}
         self.model_file = self.folder / "model.pt"
         self.checkpoint_file = self.folder / "checkpoint.pt"
         self.evaluation_file = self.folder / "evaluation.csv"
@@ -122,7 +117,7 @@ class Run(Results):
         saved = torch.load(self.model_file, map_location=device)
         loaded = []
         for modality in model.encoders:
-            if has_weights(model.encoders[modality]) and f"{modality}_encoder" in saved:
+            if model.has_weights(modality) and f"{modality}_encoder" in saved:
                 model.evaluated(modality).load_state_dict(saved[f"{modality}_encoder"])
                 loaded.append(modality)
         return loaded
@@ -130,17 +125,38 @@ class Run(Results):
     def load(self):
         # The model ready for search: what model.pt holds, and the start weights of encoders it does not hold.
         # A setup that trains nothing (e.g. speech_to_image) needs no model.pt.
-        model = TrainedModel(self.setup, self.classes)
+        model = Model(self.setup)
         if not self.model_file.exists() and model.trained():
             raise SystemExit(f"{self.model_file} does not exist: train it with python3 -m scripts.train {self.name}" + (f" --classes {' '.join(self.classes)}" if self.classes else ""))
         loaded = self.load_best(model) if self.model_file.exists() else []
         started = self.load_start(model, skip=loaded)
-        model.sources = {modality: self.model_file for modality in loaded}
-        model.sources.update({modality: self.setup.encoders[modality].start for modality in started})
-        for modality, encoder in model.encoders.items():
-            if has_weights(encoder) and modality not in model.sources:
+        self.sources = {modality: self.model_file for modality in loaded}
+        self.sources.update({modality: self.setup.encoders[modality].start for modality in started})
+        for modality in model.encoders:
+            if model.has_weights(modality) and modality not in self.sources:
                 raise SystemExit(f"setup {self.name} has no weights for its {modality} encoder")
-        return model.eval()
+        self.model = model.eval()
+        return self.model
+
+    def split(self, split):
+        # A Split of the classes the model was trained on (all for None).
+        return Split(split, self.classes)
+
+    def output_file(self, modality, name):
+        # Next to the weights the encoder was loaded from, which are another run's model.pt when it starts from one.
+        return self.sources[modality].parent / name
+
+    def embedded(self, split, modality):
+        # A split's Split and the unit embeddings of its inputs of a modality, cached next to the encoder's weights.
+        # They are out of date once those weights have been retrained.
+        data = self.split(split)
+        suffix = "" if self.classes is None else f"_{class_suffix(self.classes)}"
+        file = self.output_file(modality, f"{split}_{modality}_embeddings{suffix}.pt")
+        if file.exists() and file.stat().st_mtime > self.sources[modality].stat().st_mtime:
+            return data, torch.load(file, map_location=device)
+        embeddings = self.model.embed_all(modality, data)
+        torch.save(embeddings.cpu(), file)
+        return data, embeddings
 
     def write_config(self, model, best=None):
         # What the run was, its encoders, and its best val result so far.
@@ -182,27 +198,18 @@ class Run(Results):
         scaler.load_state_dict(checkpoint["scaler"])
         return checkpoint["epoch"] + 1, checkpoint["best_score"], checkpoint["best_epoch"]
 
-    def log(self, epoch, seconds, lr, loss, temperatures, val, train=None, val_loss=None):
+    def log(self, epoch, seconds, lr, loss, val_loss, temperatures, val, train=None):
         # Appends one epoch to training_metrics.csv; temperatures is {pair: value}, val and train are {search: {metric: value}}.
-        row = {"epoch": epoch, "seconds": seconds, "lr": lr, "loss": loss, **({"val loss": val_loss} if val_loss is not None else {}),
-               **{f"temperature {pair}": value for pair, value in temperatures.items()}}
+        row = {"epoch": epoch, "seconds": seconds, "lr": lr, "loss": loss, "val loss": val_loss, **{f"temperature {pair}": value for pair, value in temperatures.items()}}
         for split, split_results in (("val", val), ("train", train or {})):
             row.update({column(split, search, metric): value for search, metrics in split_results.items() for metric, value in metrics.items()})
         row = {key: value if isinstance(value, int) else float(f"{value:.6g}") for key, value in row.items()}
-        rows = []
-        if self.metrics_file.exists():
-            with open(self.metrics_file, newline="") as file:
-                rows = list(csv.DictReader(file))
-        # A column that earlier epochs lack (e.g. a metric added since a resumed run began) is added, empty in their rows.
-        fields = list(dict.fromkeys([*(rows[0] if rows else []), *row]))
-        rewrite = not rows or len(fields) > len(rows[0])
-        with open(self.ready(self.metrics_file), "w" if rewrite else "a", newline="") as file:
-            writer = csv.DictWriter(file, fieldnames=fields)
-            if rewrite:
+        new = not self.metrics_file.exists()
+        with open(self.ready(self.metrics_file), "a", newline="") as file:
+            writer = csv.DictWriter(file, fieldnames=list(row))
+            if new:
                 writer.writeheader()
-                writer.writerows(rows)
             writer.writerow(row)
-
 
     def write_evaluation(self, results):
         # evaluation.csv: one row per split and search, one column per metric, from the best model (or the encoders as they start).
@@ -216,35 +223,8 @@ class Run(Results):
         return self.evaluation_file
 
 
-class TrainedModel(Model):
-    # A model loaded by Run.load: also hands out the Splits of the classes it was trained on (all for None), their cached
-    # unit embeddings, and where results about one of its encoders go.
-    def __init__(self, setup, classes):
-        super().__init__(setup)
-        self.classes = classes
-        # The file each encoder's weights were loaded from, set by Run.load.
-        self.sources = {}
-
-    def split(self, split):
-        return Split(split, self.classes)
-
-    def output_file(self, modality, name):
-        # Next to the weights the encoder was loaded from, which are another run's model.pt when it starts from one.
-        return self.sources[modality].parent / name
-
-    def embedded(self, split, modality):
-        # A split's Split and the unit embeddings of its inputs of a modality, cached next to the encoder's weights.
-        # They are out of date once those weights have been retrained.
-        data = self.split(split)
-        suffix = "" if self.classes is None else f"_{class_suffix(self.classes)}"
-        file = self.output_file(modality, f"{split}_{modality}_embeddings{suffix}.pt")
-        if file.exists() and file.stat().st_mtime > self.sources[modality].stat().st_mtime:
-            return data, torch.load(file, map_location=device)
-        embeddings = self.embed_all(modality, data)
-        torch.save(embeddings.cpu(), file)
-        return data, embeddings
-
-
 def load_trained(setup_name, class_names=None):
-    # The model a setup trained, ready for search. class_names picks a run on only some classes, e.g. ("CAT", "DOG").
-    return Run(load_setup(setup_name), setup_name, class_names).load()
+    # The Run of a setup with its trained model loaded, ready for search. class_names picks a run on only some classes, e.g. ("CAT", "DOG").
+    run = Run(load_setup(setup_name), setup_name, class_names)
+    run.load()
+    return run

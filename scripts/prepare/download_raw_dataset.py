@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from scripts.prepare import print_progress
-from core.dataset.layout import Layout
+from core.dataset import layout
 
 SPOKENCOCO_URL = "https://data.csail.mit.edu/placesaudio/SpokenCOCO.tar.gz"
 COCO_IMAGES_URL = "http://images.cocodataset.org"
@@ -14,14 +14,13 @@ COCO_IMAGES_URL = "http://images.cocodataset.org"
 MAX_PAIRS = {"train": 110000, "val": 10000}
 IMAGE_DOWNLOAD_THREADS = 16
 IMAGE_DOWNLOAD_ATTEMPTS = 3
-LAYOUT = Layout()
 
 
 def read_metadata(archive, archive_entry):
     split = archive_entry.name.removeprefix("SpokenCOCO/SpokenCOCO_").removesuffix(".json")
     metadata_bytes = archive.extractfile(archive_entry).read()
     # Kept for scripts/prepare/generate_metadata.py, which reads the caption text from it.
-    LAYOUT.spoken_coco(split).write_bytes(metadata_bytes)
+    layout.spoken_coco(split).write_bytes(metadata_bytes)
     wav_metadata = {}
     for image_entry in json.loads(metadata_bytes)["data"]:
         for caption_number, caption in enumerate(image_entry["captions"]):
@@ -45,8 +44,8 @@ def download_image(url, image_file):
 
 def save_pair(archive, archive_entry, split, coco_image_path, caption_number, executor, image_downloads):
     image_id = Path(coco_image_path).stem[-12:]
-    wav_file = LAYOUT.wav(split, f"{image_id}_{caption_number}.wav")
-    image_file = LAYOUT.image(split, image_id)
+    wav_file = layout.wav(split, f"{image_id}_{caption_number}.wav")
+    image_file = layout.image(split, image_id)
 
     if not image_file.exists() and image_file not in image_downloads:
         image_downloads.add(image_file)
@@ -86,10 +85,10 @@ def download_pairs(archive, executor):
 
 def download_missing_images(split):
     # Catches any image whose download failed during the archive pass, without streaming the archive again.
-    with open(LAYOUT.spoken_coco(split)) as file:
+    with open(layout.spoken_coco(split)) as file:
         coco_image_paths = {Path(image_entry["image"]).stem[-12:]: image_entry["image"] for image_entry in json.load(file)["data"]}
-    for image_id in sorted({wav_file.stem.rsplit("_", 1)[0] for wav_file in LAYOUT.raw_folder(split).glob("*.wav")}):
-        image_file = LAYOUT.image(split, image_id)
+    for image_id in sorted({wav_file.stem.rsplit("_", 1)[0] for wav_file in layout.raw_folder(split).glob("*.wav")}):
+        image_file = layout.image(split, image_id)
         if not image_file.exists():
             print(f"Downloading missing image {image_file}")
             download_image(f"{COCO_IMAGES_URL}/{coco_image_paths[image_id]}", image_file)
@@ -97,10 +96,10 @@ def download_missing_images(split):
 
 def main():
     for split in MAX_PAIRS:
-        LAYOUT.raw_folder(split).mkdir(parents=True, exist_ok=True)
+        layout.raw_folder(split).mkdir(parents=True, exist_ok=True)
 
     # The archive only needs streaming if some split is still short of audio.
-    if any(len(list(LAYOUT.raw_folder(split).glob("*.wav"))) < max_pairs for split, max_pairs in MAX_PAIRS.items()):
+    if any(len(list(layout.raw_folder(split).glob("*.wav"))) < max_pairs for split, max_pairs in MAX_PAIRS.items()):
         archive = tarfile.open(fileobj=urllib.request.urlopen(SPOKENCOCO_URL), mode="r|gz")
         with ThreadPoolExecutor(IMAGE_DOWNLOAD_THREADS) as executor:
             download_pairs(archive, executor)

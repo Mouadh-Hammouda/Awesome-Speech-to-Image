@@ -2,10 +2,10 @@
 
 import numpy as np
 import torch
-from core.dataset.layout import CAPTIONS, EMBEDDING_SIZE, Layout, SPLITS, require
-from models.bge_m3 import PCA_FILE, project
+from core.dataset import layout
+from core.dataset.layout import CAPTIONS, EMBEDDING_SIZE, SPLITS, require
+from models.bge_m3 import project
 
-LAYOUT = Layout()
 
 
 def principal_directions(vectors, size):
@@ -17,16 +17,16 @@ def principal_directions(vectors, size):
 
 
 def main():
-    full_files = {split: LAYOUT.full_captions(split) for split in SPLITS}
+    full_files = {split: layout.full_captions(split) for split in SPLITS}
     require(CAPTIONS, *full_files.values())
     captions = {split: torch.from_numpy(np.load(file)).float() for split, file in full_files.items()}
 
     directions = principal_directions(captions["train"], EMBEDDING_SIZE)
-    np.save(PCA_FILE, directions.numpy())
+    np.save(layout.CAPTION_PCA, directions.numpy())
     print(f"Captions reduced to {EMBEDDING_SIZE}-d with PCA")
     print("  split  captions  variance kept  file")
     for split, vectors in captions.items():
         kept = (vectors @ directions).square().sum() / vectors.square().sum()
         reduced = project(vectors, directions)
-        np.save(LAYOUT.captions(split), reduced.numpy())
-        print(f"  {split:<5}{len(reduced):>10,}{100 * kept.item():>14.1f}%  {LAYOUT.captions(split)}")
+        np.save(layout.captions(split), reduced.numpy())
+        print(f"  {split:<5}{len(reduced):>10,}{100 * kept.item():>14.1f}%  {layout.captions(split)}")

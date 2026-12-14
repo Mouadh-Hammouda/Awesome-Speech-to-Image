@@ -5,8 +5,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from metrics import NAMES
-from core.runs.report import per_epoch
+from metrics import METRICS
+from core.runs.report import metric, split_key
 
 BATCHES = ("images", "images, all rows", "rows")
 
@@ -54,7 +54,7 @@ class Setup:
     # (query, target) searches reported every epoch; the first one picks the best model.
     evaluate: list[tuple[str, str]]
     epochs: int
-    # The metric of the first evaluated search that picks the best model: any in metrics.NAMES, overall ("R@1")
+    # The metric of the first evaluated search that picks the best model: any in metrics.METRICS, overall ("R@1")
     # or over one class's queries ("CAT R@1"). Recall counts a query's own target: the exact row when both are rows,
     # else its image (any caption of the image, from an image query).
     select: str = "R@1"
@@ -84,6 +84,6 @@ class Setup:
         for query, target in self.evaluate:
             assert query in self.encoders and target in self.encoders, f"search {query}->{target} uses an encoder the setup does not have"
         assert self.evaluate, "a setup needs at least one search to evaluate"
-        assert self.select in NAMES, f"unknown selection {self.select}"
-        assert per_epoch(self.select), f"{self.select} is not computed every epoch, so it cannot pick the best model"
+        assert split_key(self.select)[1] in METRICS, f"unknown selection {self.select}"
+        assert metric(self.select).per_epoch, f"{self.select} is not computed every epoch, so it cannot pick the best model"
         assert self.batch in BATCHES, f"unknown batch {self.batch}"

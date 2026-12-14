@@ -19,7 +19,7 @@ def main():
         setup = load_setup(name)
         run = Run(setup, name, tuple(arguments.classes) if arguments.classes else setup.classes)
         model = run.load()
-        results = evaluate_run(model, model.split("val"), model.split("train"))
+        results = evaluate_run(model, run.split("val"), run.split("train"))
         print(name)
         print_table(results)
         print(f"wrote {run.write_evaluation(results)}\n")

@@ -47,7 +47,7 @@ def pca_on_image(cnn, path, layers):
 
 
 def main():
-    cnn = load_trained(MODEL_SETUP).encoders["image"]
+    cnn = load_trained(MODEL_SETUP).model.encoders["image"]
     _, axes = plt.subplots(len(PATHS), len(LAYERS) + 1)
     for row, path in zip(axes, PATHS):
         image, pca_images = pca_on_image(cnn, path, LAYERS)

@@ -1,7 +1,7 @@
 """How metrics are keyed per class, compared, formatted, printed and grouped into plot panels; the metrics themselves are in metrics.py."""
 
 from core.dataset.classes import CLASSES
-from metrics import DISTANCES, FORMATS, LOWER_IS_BETTER, NAMES, SUMMARY
+from metrics import METRICS, Metric
 
 CLASS_NAMES = list(CLASSES)
 
@@ -17,47 +17,30 @@ def split_key(name):
     return (first, rest) if first in CLASSES and rest else (None, name)
 
 
-def distance_of(name):
-    # The Distance of an "own <name>" or "other <name>" metric, else None.
-    side, _, rest = name.partition(" ")
-    return next((distance for distance in DISTANCES if distance.name == rest), None) if side in ("own", "other") else None
-
-
-def per_epoch(name):
-    distance = distance_of(split_key(name)[1])
-    return distance is None or distance.per_epoch
-
-
-def higher_is_better(name):
-    metric = split_key(name)[1]
-    distance = distance_of(metric)
-    if distance:
-        return metric.startswith("own") == distance.higher_is_closer
-    return metric not in LOWER_IS_BETTER
+def metric(name):
+    # The Metric of a key made by key; any other column, such as "loss", as a plain Metric.
+    return METRICS.get(split_key(name)[1], Metric(name))
 
 
 def better(name, value):
     # The value turned so that higher is always better, for picking the best model.
-    return value if higher_is_better(name) else -value
-
-
+    return -value if metric(name).lower_is_better else value
 
 
 def formatted(name, value):
-    return "-" if value is None else f"{value:{FORMATS.get(split_key(name)[1], '.3f')}}"
+    return "-" if value is None else f"{value:{metric(name).format}}"
 
 
-# {plot panel title: metrics drawn in it}: one panel per metric computed every epoch, a distance's own and other sharing one.
+# {plot panel title: metrics drawn in it}.
 PANELS = {}
-for name in NAMES:
-    if name != "queries" and per_epoch(name):
-        distance = distance_of(name)
-        PANELS.setdefault(distance.name if distance else name, []).append(name)
+for each in METRICS.values():
+    if each.plot and each.per_epoch:
+        PANELS.setdefault(each.panel or each.name, []).append(each.name)
 
 
 def describe(metrics):
     # The summary metrics of one search, overall, on one line.
-    return " | ".join(f"{name} {formatted(name, metrics[name])}" for name in SUMMARY if name in metrics)
+    return " | ".join(f"{name} {formatted(name, metrics[name])}" for name, each in METRICS.items() if each.summary and name in metrics)
 
 
 def print_table(results, labels=("split", "search")):

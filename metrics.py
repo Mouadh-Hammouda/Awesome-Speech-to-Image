@@ -1,10 +1,10 @@
 """The search metrics, and the distances between a query and its targets, computed for every search overall and per class.
 
-To add a metric: compute it in search_metrics and add its name to NAMES. It is then logged, printed, plotted and can be a
-setup's select. Give it a FORMATS entry if ".3f" does not suit it, and add it to LOWER_IS_BETTER if lower is better.
-A new distance is one function and one DISTANCES entry."""
+To add a metric: compute it in search_metrics and add a Metric for it to METRICS. It is then logged, printed, plotted and
+can be a setup's select. A new distance is one function and one DISTANCES entry."""
 
 import math
+from dataclasses import dataclass
 from typing import Callable, NamedTuple
 
 import torch
@@ -84,12 +84,30 @@ def search_metrics(rank, top, classes, target_classes, class_indices, distances)
     return metrics
 
 
-# Every metric search_metrics computes.
-NAMES = ["R@1", "R@5", "R@10", "MRR", "median rank", *(f"{side} {distance.name}" for distance in DISTANCES for side in ("own", "other")),
-         f"class P@{PRECISION_K}", f"class lift@{PRECISION_K}", "queries"]
-# Shown with .3f unless given here.
-FORMATS = {"R@1": ".1f", "R@5": ".1f", "R@10": ".1f", f"class P@{PRECISION_K}": ".1f", f"class lift@{PRECISION_K}": ".2f", "median rank": ".0f", "queries": ".0f"}
-# Higher is better unless listed here.
-LOWER_IS_BETTER = {"median rank"}
-# The metrics printed every epoch and in compare_runs.
-SUMMARY = ["R@1", "R@5", "R@10", "MRR", "median rank", "own cos", "other cos", f"class P@{PRECISION_K}"]
+@dataclass(frozen=True)
+class Metric:
+    name: str
+    format: str = ".3f"
+    lower_is_better: bool = False
+    # Computed after every training epoch, so it is plotted and can pick the best model; a slow one only for the final evaluation.
+    per_epoch: bool = True
+    # Printed every epoch and in compare_runs.
+    summary: bool = False
+    # Drawn in the training curves, in a panel of its own, or in this one, which a distance's own and other share.
+    plot: bool = True
+    panel: str | None = None
+
+
+# Every metric search_metrics computes, by name.
+METRICS = {metric.name: metric for metric in [
+    Metric("R@1", ".1f", summary=True),
+    Metric("R@5", ".1f", summary=True),
+    Metric("R@10", ".1f", summary=True),
+    Metric("MRR", summary=True),
+    Metric("median rank", ".0f", lower_is_better=True, summary=True),
+    *(Metric(f"{side} {distance.name}", lower_is_better=(side == "own") != distance.higher_is_closer, per_epoch=distance.per_epoch,
+             summary=distance.name == "cos", panel=distance.name) for distance in DISTANCES for side in ("own", "other")),
+    Metric(f"class P@{PRECISION_K}", ".1f", summary=True),
+    Metric(f"class lift@{PRECISION_K}", ".2f"),
+    Metric("queries", ".0f", plot=False),
+]}
