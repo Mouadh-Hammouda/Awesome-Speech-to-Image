@@ -24,7 +24,8 @@ def panels(history, names, select):
             metrics.append((f"{first} {title}, val", [(history.get(column("val", first, member)), member) for member in members]))
     temperatures = {name.removeprefix("temperature "): values for name, values in history.items() if name.startswith("temperature ")}
     return [
-        ("loss", [(history.get("loss"), "train (augmented)"), (history.get("val loss"), "val")]),
+        # val first in every panel, so a single run draws val in C0 and train in C1 throughout.
+        ("loss", [(history.get("val loss"), "val"), (history.get("loss"), "train (augmented)")]),
         (f"{first} {select}", [(history.get(column("val", first, select)), "val"), (history.get(column("train", first, select)), "train (subset)")]),
         *metrics,
         ("learned temperature", [(values, pair) for pair, values in temperatures.items()]),

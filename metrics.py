@@ -73,13 +73,10 @@ def search_metrics(rank, top, classes, target_classes, class_indices, distances)
         "median rank": rank.float().median().item(),
         **{name: values.mean().item() for name, values in distances.items()},
     }
-    # Per class: the share of its queries' top PRECISION_K targets that have the class too, and that over chance.
+    # Per class: the share of its queries' top PRECISION_K targets that have the class too.
     top_share = target_classes[top].float().mean(dim=1)
-    chance = target_classes.float().mean(dim=0)
     precisions = {index: top_share[classes[:, index], index].mean().item() for index in class_indices if classes[:, index].any()}
-    lifts = [precision / chance[index].item() for index, precision in precisions.items() if chance[index] > 0]
     metrics[f"class P@{PRECISION_K}"] = 100.0 * sum(precisions.values()) / len(precisions) if precisions else math.nan
-    metrics[f"class lift@{PRECISION_K}"] = sum(lifts) / len(lifts) if lifts else math.nan
     metrics["queries"] = len(rank)
     return metrics
 
@@ -108,6 +105,5 @@ METRICS = {metric.name: metric for metric in [
     *(Metric(f"{side} {distance.name}", lower_is_better=(side == "own") != distance.higher_is_closer, per_epoch=distance.per_epoch,
              summary=distance.name == "cos", panel=distance.name) for distance in DISTANCES for side in ("own", "other")),
     Metric(f"class P@{PRECISION_K}", ".1f", summary=True),
-    Metric(f"class lift@{PRECISION_K}", ".2f"),
     Metric("queries", ".0f", plot=False),
 ]}
