@@ -12,7 +12,7 @@ from core.training.batches import epoch_batches
 from core.training.losses import contrastive
 from core.runs.evaluation import Search, embed, evaluate, search_name
 from metrics import PRECISION_K
-from core.runs.report import CLASS_NAMES, better, describe, formatted, print_table
+from core.runs.report import CLASS_NAMES, better, formatted, print_table
 from core.training.model import Model, device, pair_name
 from core.runs.plots import plot_confusion, plot_run
 from core.runs.run import Run
@@ -21,44 +21,10 @@ from core.runs.run import Run
 SEED = 53
 
 
-class TrainingDisplay:
-    # What training shows in the terminal: a progress bar for the epoch, and the results written above it.
-    def __init__(self, epochs, start_epoch, steps_per_epoch):
-        self.epochs = epochs
-        self.epoch = start_epoch
-        self.first_epoch = start_epoch
-        self.started = time.monotonic()
-        # disable=None hides the bar when the output goes to a file, which leaves just the results.
-        self.bar = tqdm(total=steps_per_epoch, desc=f"epoch {start_epoch}/{epochs} train", bar_format="{desc} |{bar:20}| {percentage:3.0f}%{postfix}", leave=False, dynamic_ncols=True, disable=None if steps_per_epoch else True)
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *error):
-        self.bar.close()
-
-    def write(self, text):
-        tqdm.write(text)
-
-    def start_epoch(self, epoch):
-        self.epoch = epoch
-        # The label changes before the reset redraws the bar, so the old one never shows at 0%.
-        self.set_stage("train", refresh=False)
-        self.bar.reset()
-
-    def set_stage(self, stage, refresh=True):
-        self.bar.set_description_str(f"epoch {self.epoch}/{self.epochs} {stage:<5}", refresh=refresh)
-
-    def batch_done(self, loss):
-        status = f"loss {loss:.3f}"
-        finished = self.epoch - self.first_epoch
-        # The time left is known once one epoch of this session has finished.
-        if finished:
-            seconds_per_epoch = (time.monotonic() - self.started) / (finished + self.bar.n / self.bar.total)
-            seconds_left = seconds_per_epoch * (self.epochs - self.epoch + 1 - self.bar.n / self.bar.total)
-            status += f", {seconds_left / 60:.0f} min left"
-        self.bar.set_postfix_str(status, refresh=False)
-        self.bar.update()
+def progress_bar(total):
+    # One bar for the whole run. smoothing=0 takes the rate over the run so far, so the time left counts evaluation too;
+    # disable=None hides the bar when the output goes to a file, which leaves just the results.
+    return tqdm(total=total, bar_format="{desc} |{bar:20}| {remaining} left{postfix}", smoothing=0, leave=False, dynamic_ncols=True, disable=None)
 
 
 def batch_losses(model, data, batch, training=False):
@@ -69,7 +35,7 @@ def batch_losses(model, data, batch, training=False):
     return {pair_name(pair): contrastive(embeddings[pair.first], embeddings[pair.second], batch.owner(pair.first, pair.second, device), model.temperature(pair), pair) for pair in pairs}
 
 
-def train_epoch(model, optimizer, scheduler, data, display):
+def train_epoch(model, optimizer, scheduler, data, bar):
     setup = model.setup
     model.train()
     batches, total_loss = epoch_batches(setup, data), 0.0
@@ -85,7 +51,8 @@ def train_epoch(model, optimizer, scheduler, data, display):
             temperature.clamp_()
         model.update_average()
         total_loss += loss.item()
-        display.batch_done(total_loss / step)
+        bar.set_postfix_str(f"loss {total_loss / step:.3f}", refresh=False)
+        bar.update()
     return total_loss / len(batches)
 
 
@@ -140,11 +107,9 @@ def describe_score(setup, score):
     return f"{search_name(setup.evaluate[0])} {setup.select} {formatted(setup.select, better(setup.select, score))}"
 
 
-def print_results(display, setup, results, train_results=None):
-    width = max(len(search_name(search)) for search in setup.evaluate)
-    for name, metrics in results.items():
-        train = f" | train {setup.select} {formatted(setup.select, train_results[name][setup.select])}" if train_results else ""
-        display.write(f"    {name:<{width}} {describe(metrics)}{train}")
+def scores(setup, results):
+    # The select metric of each search, the first picking the best model; every metric is in training_metrics.csv and the curves.
+    return f"{setup.select} " + ", ".join(f"{name} {formatted(setup.select, metrics[setup.select])}" for name, metrics in results.items())
 
 
 def build_optimizer(model, steps_per_epoch):
@@ -205,20 +170,18 @@ def train(setup, name, on_epoch=None):
         start_epoch, best_score, best_epoch = 1, None, 0
         run.write_config(model)
         if any(spec.start for spec in setup.encoders.values()):
-            print("before training", flush=True)
-            with TrainingDisplay(0, 1, 0) as display:
-                print_results(display, setup, evaluate(model, val_data, per_epoch=True))
+            print(f"before training | {scores(setup, evaluate(model, val_data, per_epoch=True))}", flush=True)
 
-    with TrainingDisplay(setup.epochs, start_epoch, steps_per_epoch) as display:
+    with progress_bar((setup.epochs - start_epoch + 1) * steps_per_epoch) as bar:
         for epoch in range(start_epoch, setup.epochs + 1):
             # Checked before training, so a resumed run that had already run out of patience stops straight away.
             if setup.patience is not None and epoch - 1 - best_epoch >= setup.patience:
-                display.write(f"stopping: no new best model for {setup.patience} epochs (best {describe_score(setup, best_score)} at epoch {best_epoch})")
+                tqdm.write(f"stopping: no new best model for {setup.patience} epochs (best {describe_score(setup, best_score)} at epoch {best_epoch})")
                 break
-            display.start_epoch(epoch)
+            bar.set_description_str(f"epoch {epoch}/{setup.epochs} train", refresh=False)
             epoch_start, learning_rate = time.monotonic(), scheduler.get_last_lr()[0]
-            train_loss = train_epoch(model, optimizer, scheduler, train_data, display)
-            display.set_stage("eval")
+            train_loss = train_epoch(model, optimizer, scheduler, train_data, bar)
+            bar.set_description_str(f"epoch {epoch}/{setup.epochs} eval ")
             val_loss = sum(pair_losses(model, val_data, val_batches).values())
             results = evaluate(model, val_data, per_epoch=True)
             train_results = evaluate(model, train_data, setup.train_eval_images, per_epoch=True) if setup.train_eval_images else None
@@ -227,13 +190,12 @@ def train(setup, name, on_epoch=None):
             run.log(epoch, seconds, learning_rate, train_loss, val_loss, temperatures, results, train_results)
             plot_run(run)
 
-            display.write(f"epoch {epoch}/{setup.epochs} | {seconds:.0f}s | lr {learning_rate:.2e} | loss train {train_loss:.3f} val {val_loss:.3f}" + "".join(f" | temperature {pair} {value:.4f}" for pair, value in temperatures.items()))
-            print_results(display, setup, results, train_results)
             score = selection_score(setup, results)
-            if best_score is None or score > best_score:
+            new_best = best_score is None or score > best_score
+            if new_best:
                 best_score, best_epoch = score, epoch
                 run.save_best(model, epoch, results)
-                display.write(f"saved best model to {run.model_file} ({describe_score(setup, best_score)})")
+            tqdm.write(f"epoch {epoch}/{setup.epochs} | {seconds // 60:.0f}m {seconds % 60:02.0f}s | loss train {train_loss:.3f} val {val_loss:.3f} | {scores(setup, results)}" + (" | new best" if new_best else ""))
             run.save_checkpoint(model, optimizer, scheduler, epoch, best_score, best_epoch)
             if on_epoch is not None:
                 on_epoch(epoch, score)
