@@ -17,6 +17,9 @@ from core.training.model import Model, device, pair_name
 from core.runs.plots import plot_confusion, plot_run
 from core.runs.run import Run
 
+# Every run starts its random numbers from this, so the same setup draws the same batches and starting weights everywhere.
+SEED = 53
+
 
 class TrainingDisplay:
     # What training shows in the terminal: a progress bar for the epoch, and the results written above it.
@@ -66,19 +69,17 @@ def batch_losses(model, data, batch, training=False):
     return {pair_name(pair): contrastive(embeddings[pair.first], embeddings[pair.second], batch.owner(pair.first, pair.second, device), model.temperature(pair), pair) for pair in pairs}
 
 
-def train_epoch(model, optimizer, scheduler, scaler, data, display):
+def train_epoch(model, optimizer, scheduler, data, display):
     setup = model.setup
     model.train()
     batches, total_loss = epoch_batches(setup, data), 0.0
     for step, batch in enumerate(batches, start=1):
         loss = sum(batch_losses(model, data, batch, training=True).values())
         optimizer.zero_grad(set_to_none=True)
-        scaler.scale(loss).backward()
+        loss.backward()
         if setup.clip_norm is not None:
-            scaler.unscale_(optimizer)
             torch.nn.utils.clip_grad_norm_([p for group in optimizer.param_groups for p in group["params"]], setup.clip_norm)
-        scaler.step(optimizer)
-        scaler.update()
+        optimizer.step()
         scheduler.step()
         for temperature in model.temperatures.values():
             temperature.clamp_()
@@ -106,8 +107,8 @@ def fixed_batches(setup, data, image_count=None):
     # The same batches every time, so a loss on them moves with the model only; training's random state is left as it was.
     state = random.getstate()
     with torch.random.fork_rng(devices=[]):
-        torch.manual_seed(setup.seed)
-        random.seed(setup.seed)
+        torch.manual_seed(SEED)
+        random.seed(SEED)
         batches = epoch_batches(setup, data, image_count)
     random.setstate(state)
     return batches
@@ -167,9 +168,9 @@ def build_optimizer(model, steps_per_epoch):
 def train(setup, name, on_epoch=None):
     # Returns the best selection score (higher is better). on_epoch(epoch, score), if given, is called after each epoch
     # and may raise to stop the run, as scripts.tune does to prune a trial that falls behind.
-    torch.manual_seed(setup.seed)
-    random.seed(setup.seed)
-    run = Run(setup, name, setup.classes)
+    torch.manual_seed(SEED)
+    random.seed(SEED)
+    run = Run(setup, name)
 
     print("Loading data...", flush=True)
     train_data, val_data = Split("train", setup.classes), Split("val", setup.classes)
@@ -191,16 +192,12 @@ def train(setup, name, on_epoch=None):
         print(f"nothing to train in {name}: search with it straight away, e.g. python3 -m scripts.search speech")
         return selection_score(setup, results["val"])
 
-    if setup.ema_decay is not None:
-        model.keep_average(setup.ema_decay)
     steps_per_epoch = len(epoch_batches(setup, train_data))
     val_batches = fixed_batches(setup, val_data)
     optimizer, scheduler = build_optimizer(model, steps_per_epoch)
-    half = device.type == "cuda" and any(setup.encoders[modality].precision == "float16" for modality in model.trained())
-    scaler = torch.amp.GradScaler(device.type, enabled=half)
 
     # An interrupted run picks up from the checkpoint saved after its last finished epoch.
-    resumed = run.resume(model, optimizer, scheduler, scaler)
+    resumed = run.resume(model, optimizer, scheduler)
     if resumed:
         start_epoch, best_score, best_epoch = resumed
         print(f"resuming from {run.checkpoint_file} at epoch {start_epoch} (best {describe_score(setup, best_score)})", flush=True)
@@ -220,7 +217,7 @@ def train(setup, name, on_epoch=None):
                 break
             display.start_epoch(epoch)
             epoch_start, learning_rate = time.monotonic(), scheduler.get_last_lr()[0]
-            train_loss = train_epoch(model, optimizer, scheduler, scaler, train_data, display)
+            train_loss = train_epoch(model, optimizer, scheduler, train_data, display)
             display.set_stage("eval")
             val_loss = sum(pair_losses(model, val_data, val_batches).values())
             results = evaluate(model, val_data, per_epoch=True)
@@ -237,7 +234,7 @@ def train(setup, name, on_epoch=None):
                 best_score, best_epoch = score, epoch
                 run.save_best(model, epoch, results)
                 display.write(f"saved best model to {run.model_file} ({describe_score(setup, best_score)})")
-            run.save_checkpoint(model, optimizer, scheduler, scaler, epoch, best_score, best_epoch)
+            run.save_checkpoint(model, optimizer, scheduler, epoch, best_score, best_epoch)
             if on_epoch is not None:
                 on_epoch(epoch, score)
 

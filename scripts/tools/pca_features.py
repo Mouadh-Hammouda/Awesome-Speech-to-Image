@@ -9,7 +9,7 @@ from core.training.model import device
 from core.runs.run import load_trained
 
 # The training setup whose image encoder to look inside.
-MODEL_SETUP = "image_to_caption"
+MODEL_SETUP = "image_plain"
 PATHS = ["data/raw/test/000000506933.jpg", "data/raw/test/000000437205.jpg", "data/raw/test/000000395343.jpg"]
 # How many of the encoder's layers to run before taking the features: the end of each block of the plain CNN.
 LAYERS = [6, 13, 20, 27]

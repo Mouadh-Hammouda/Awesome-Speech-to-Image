@@ -1,82 +1,55 @@
-"""One training setup per file in this folder, each a SETUP made of the pieces below; python3 -m scripts.train <file name>
-trains it. To try something new, copy a setup file and change it."""
+"""One training setup per file; python3 -m scripts.train <file name> trains it. To try something new, copy a file and change it."""
 
+import inspect
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
 from metrics import METRICS
+from models import ARCHITECTURES
 from core.runs.report import metric, split_key
 
+# "images": each image with one random row. "images, all rows": each image with all its rows. "rows": each row with its image.
 BATCHES = ("images", "images, all rows", "rows")
 
 
 @dataclass
 class Encoder:
-    # A name from models.ARCHITECTURES.
-    architecture: str
-    # Another run's model.pt to load this encoder's weights from, e.g. Path("results/speech_to_caption/model.pt"); None starts from random weights.
-    start: Path | None = None
-    # A frozen encoder is never trained; it can still be in pairs and evaluation.
-    frozen: bool = False
+    architecture: str  # a name from models.ARCHITECTURES
+    start: Path | None = None  # a model.pt to load weights from; None is random weights
+    frozen: bool = False  # never trained, but can still be paired and evaluated
     learning_rate: float = 1e-3
-    # A function from augmentations.py, applied to a training batch on the device. Images without one are only resized.
-    augment: Callable | None = None
-    # Mixed precision on CUDA, "float16" or "bfloat16"; None, and any other device, trains in float32.
-    precision: str | None = None
-    # Arguments for the architecture's class, e.g. {"channels": (32, 64, 128), "head": 512} for plain_cnn; empty builds its default.
-    options: dict = field(default_factory=dict)
+    augment: Callable | None = None  # a function from augmentations.py, applied to training batches
+    options: dict = field(default_factory=dict)  # arguments for the architecture's class
 
 
 @dataclass
 class Pair:
-    # Two modalities trained towards each other with a contrastive loss; the losses of all pairs are added.
-    # Each first input's positive is the second input of the same row when both come one per row (a recording and the
-    # caption it is a reading of), else of the same image. Other rows of the same image are left out of its loss.
+    # Two modalities trained towards each other with a contrastive loss.
     first: str
     second: str
-    # Also trains second -> first and averages the two directions, as CLIP does; otherwise only first finds second.
-    symmetric: bool = True
-    # Adds this weight times the mean cosine distance between each first input and its positive.
-    cosine_weight: float = 0.0
-    # The starting temperature, which is learned.
-    temperature: float = 0.07
+    symmetric: bool = True  # also train second -> first, as CLIP does
+    cosine_weight: float = 0.0  # adds this weight times the cosine distance to the positive
+    temperature: float = 0.07  # starting value; it is learned
 
 
 @dataclass
 class Setup:
-    # Where model.pt and checkpoint.pt go; a run on only some classes gets a subfolder, e.g. cat_dog/.
-    output: Path
-    # One encoder per modality, keyed "audio", "image", or "text". The key is also its name in the saved files.
-    encoders: dict[str, Encoder]
-    # No pairs trains nothing: python3 -m scripts.train <setup> then only evaluates the encoders as they start.
-    pairs: list[Pair]
-    # (query, target) searches reported every epoch; the first one picks the best model.
-    evaluate: list[tuple[str, str]]
+    output: Path  # where model.pt and checkpoint.pt go
+    encoders: dict[str, Encoder]  # keyed "audio", "image" or "text"
+    pairs: list[Pair]  # empty trains nothing and only evaluates
+    evaluate: list[tuple[str, str]]  # (query, target) searches; the first picks the best model
     epochs: int
-    # The metric of the first evaluated search that picks the best model: any in metrics.METRICS, overall ("R@1")
-    # or over one class's queries ("CAT R@1"). Recall counts a query's own target: the exact row when both are rows,
-    # else its image (any caption of the image, from an image query).
-    select: str = "R@1"
-    # Stops after this many epochs without a new best model; None always runs every epoch.
-    patience: int | None = None
-    # "images": a batch of images, each with one random row (a recording and its caption).
-    # "images, all rows": a batch of images, each with all its rows. "rows": a batch of rows, each with its image.
-    batch: str = "images"
+    select: str = "MRR"  # metric that picks the best model, from metrics.METRICS, e.g. "MRR" or "CAT R@1"
+    patience: int | None = None  # stop after this many epochs without a new best; None runs every epoch
+    batch: str = "images"  # one of BATCHES
     batch_size: int = 256
-    # AdamW, with weight decay on the weight matrices only.
-    weight_decay: float = 0.0
-    # Steps of linear warmup from zero, then a cosine curve down to zero, stepped once per batch.
-    warmup_epochs: int = 0
-    # Keeps an exponential moving average of the trained weights, which is what is evaluated and saved.
-    ema_decay: float | None = None
-    # Scales the gradients down to at most this total norm before each step; None leaves them as they are.
-    clip_norm: float | None = None
-    # Also evaluated every epoch on this many train images (and their rows), to show overfitting; None skips it.
-    train_eval_images: int | None = 2000
-    # Names from core.dataset.classes.CLASSES to train and validate on, e.g. ("CAT", "DOG"); None uses every image.
-    classes: tuple[str, ...] | None = None
-    seed: int = 53
+    weight_decay: float = 0.0  # AdamW, on weight matrices only
+    warmup_epochs: int = 0  # linear warmup, then cosine down to zero
+    ema_decay: float | None = None  # evaluate and save an exponential moving average of the weights
+    clip_norm: float | None = None  # clip gradients to this total norm
+    train_eval_images: int | None = 2000  # also evaluate on this many train images, to show overfitting
+    classes: tuple[str, ...] | None = None  # train and evaluate on images of these classes only, e.g. ("CAT", "DOG"); None uses every image
 
     def __post_init__(self):
         for pair in self.pairs:
@@ -87,3 +60,37 @@ class Setup:
         assert split_key(self.select)[1] in METRICS, f"unknown selection {self.select}"
         assert metric(self.select).per_epoch, f"{self.select} is not computed every epoch, so it cannot pick the best model"
         assert self.batch in BATCHES, f"unknown batch {self.batch}"
+
+    def described(self):
+        # The setup as plain values, for run_config.json and to check that a checkpoint is resumed by the same setup.
+        def plain(value):
+            if callable(value):
+                return value.__name__
+            if isinstance(value, dict):
+                return {key: plain(item) for key, item in value.items()}
+            if isinstance(value, (list, tuple)):
+                return [plain(item) for item in value]
+            return value if isinstance(value, (int, float, str, bool, type(None))) else str(value)
+        return plain(asdict(self))
+
+    def with_value(self, key, value):
+        # A copy with one setting changed, as scripts.tune names it: "weight_decay" is a Setup field; "image.learning_rate" a field
+        # of the image encoder, and "image.dropout", which is not one, an argument of its model's class; "pairs.0.temperature" a field of the first pair.
+        first, _, rest = key.partition(".")
+        if first in self.encoders:
+            encoder = self.encoders[first]
+            if rest in {item.name for item in fields(encoder)}:
+                encoder = replace(encoder, **{rest: value})
+            elif rest in inspect.signature(ARCHITECTURES[encoder.architecture]).parameters:
+                encoder = replace(encoder, options={**encoder.options, rest: value})
+            else:
+                raise SystemExit(f"{key!r} is neither an Encoder field nor an argument of {encoder.architecture}")
+            return replace(self, encoders={**self.encoders, first: encoder})
+        if first == "pairs":
+            index, name = rest.split(".")
+            pairs = list(self.pairs)
+            pairs[int(index)] = replace(pairs[int(index)], **{name: value})
+            return replace(self, pairs=pairs)
+        if first not in {item.name for item in fields(self)}:
+            raise SystemExit(f"{key!r} is neither a Setup field nor an encoder ({', '.join(self.encoders)})")
+        return replace(self, **{key: value})

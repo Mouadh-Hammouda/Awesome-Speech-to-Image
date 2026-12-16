@@ -4,8 +4,8 @@ from core.training.model import device
 from core.runs.run import load_trained
 
 SPLIT = "val"
-# The training setup whose audio encoder to look at, e.g. speech_to_image_tuned.
-MODEL_SETUP = "speech_to_caption"
+# The training setup whose audio encoder to look at.
+MODEL_SETUP = "speech"
 COUNT = 10
 ONLY_MISSES = False
 TOP_K = 5

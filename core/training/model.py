@@ -1,4 +1,4 @@
-"""A setup's encoders together, as built for training and search; core/runs/run.py loads their weights."""
+"""A setup's encoders together, as built for training and search, and the state they save; core/runs/run.py decides the files."""
 
 import contextlib
 import importlib
@@ -34,10 +34,11 @@ def pair_name(pair):
     return f"{pair.first}-{pair.second}"
 
 
-def autocast(precision):
-    if precision is None or device.type != "cuda":
+def autocast():
+    # bfloat16 mixed precision on CUDA, for every encoder; everything else trains in float32.
+    if device.type != "cuda":
         return contextlib.nullcontext()
-    return torch.autocast("cuda", dtype=getattr(torch, precision))
+    return torch.autocast("cuda", dtype=torch.bfloat16)
 
 
 def warmed_up_average(decay):
@@ -60,7 +61,8 @@ class Model(nn.Module):
         for modality in self.encoders:
             if MODALITIES[modality].channels_last and device.type == "cuda":
                 self.encoders[modality].to(memory_format=torch.channels_last)
-        self.ema = None
+        # Made here rather than when training starts, so a checkpoint always finds it to restore into.
+        self.ema = nn.ModuleDict({modality: AveragedModel(self.encoders[modality], multi_avg_fn=warmed_up_average(setup.ema_decay), use_buffers=True) for modality in self.trained()}) if setup.ema_decay is not None else None
         self.to(device)
 
     def frozen(self):
@@ -73,9 +75,6 @@ class Model(nn.Module):
     def trained(self):
         # Frozen encoders and those without weights are never trained.
         return [modality for modality, spec in self.setup.encoders.items() if not spec.frozen and self.has_weights(modality)]
-
-    def keep_average(self, decay):
-        self.ema = nn.ModuleDict({modality: AveragedModel(self.encoders[modality], multi_avg_fn=warmed_up_average(decay), use_buffers=True) for modality in self.trained()})
 
     def update_average(self):
         if self.ema is not None:
@@ -95,8 +94,9 @@ class Model(nn.Module):
         return self.temperatures[pair_name(pair)]()
 
     def evaluated(self, modality):
-        # The weights used outside training: the moving average when the setup keeps one.
-        if self.ema is not None and modality in self.ema:
+        # The weights used outside training: the moving average when the setup keeps one and it has averaged a step. Until
+        # then it is still the copy of the random start, and the encoder is evaluated, and loaded into, in its place.
+        if self.ema is not None and modality in self.ema and self.ema[modality].n_averaged:
             return self.ema[modality].module
         return self.encoders[modality]
 
@@ -106,7 +106,7 @@ class Model(nn.Module):
         inputs = kind.to(inputs, device)
         encoder = self.encoders[modality] if training else self.evaluated(modality)
         inputs = spec.augment(inputs) if training and spec.augment is not None else kind.prepare(inputs)
-        with autocast(spec.precision):
+        with autocast():
             return kind.encode(encoder, inputs, training)
 
     @torch.no_grad()
@@ -135,4 +135,23 @@ class Model(nn.Module):
         state = {f"{modality}_encoder": self.evaluated(modality).state_dict() for modality in self.encoders}
         state["temperatures"] = self.temperatures.state_dict()
         return state
+
+    def load_state(self, saved, modalities=None):
+        # What state() saved, here or in another run, into the evaluated encoders with weights, of modalities or all; returns the modalities it held.
+        loaded = [modality for modality in (self.encoders if modalities is None else modalities) if self.has_weights(modality) and f"{modality}_encoder" in saved]
+        for modality in loaded:
+            self.evaluated(modality).load_state_dict(saved[f"{modality}_encoder"])
+        return loaded
+
+    def checkpoint(self):
+        # Everything training changes, to resume it: the encoders being trained, the moving average and the temperatures.
+        ema = {"ema": self.ema.state_dict()} if self.ema is not None else {}
+        return {**{f"{modality}_encoder": self.encoders[modality].state_dict() for modality in self.trained()}, **ema, "temperatures": self.temperatures.state_dict()}
+
+    def restore(self, checkpoint):
+        for modality in self.trained():
+            self.encoders[modality].load_state_dict(checkpoint[f"{modality}_encoder"])
+        if self.ema is not None:
+            self.ema.load_state_dict(checkpoint["ema"])
+        self.temperatures.load_state_dict(checkpoint["temperatures"])
 

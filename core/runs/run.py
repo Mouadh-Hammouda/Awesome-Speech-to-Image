@@ -2,7 +2,6 @@
 and how its metrics and best result are read back as values."""
 
 import csv
-import dataclasses
 import json
 from pathlib import Path
 
@@ -17,25 +16,6 @@ RESULTS_DIR = Path("results")
 
 def class_suffix(class_names=None):
     return "all" if class_names is None else "_".join(sorted(name.lower() for name in class_names))
-
-
-def describe_setup(setup):
-    # The setup as plain values, for run_config.json and to check that a checkpoint is resumed by the same setup.
-    def plain(value):
-        if callable(value):
-            return value.__name__
-        if isinstance(value, dict):
-            return {key: plain(item) for key, item in value.items()}
-        if isinstance(value, (list, tuple)):
-            return [plain(item) for item in value]
-        return value if isinstance(value, (int, float, str, bool, type(None))) else str(value)
-    return plain(dataclasses.asdict(setup))
-
-
-def encoder_weights(checkpoint, modality, file):
-    if f"{modality}_encoder" not in checkpoint:
-        raise SystemExit(f"{file} holds no {modality} encoder")
-    return checkpoint[f"{modality}_encoder"]
 
 
 def column(split, search, metric):
@@ -85,12 +65,11 @@ def runs(file_name):
 
 
 class Run(Results):
-    # One results folder, with the setup that writes it: a setup trained on classes (None for all of them) gets its own,
-    # e.g. cat_dog/ under setup.output. Once load has run, also the trained model, the Splits of its classes, their
-    # cached embeddings, and where results about one of its encoders go.
-    def __init__(self, setup, name, classes=None):
-        super().__init__(setup.output if classes is None else setup.output / class_suffix(classes))
-        self.setup, self.name, self.classes = setup, name, classes
+    # One results folder, setup.output, with the setup that writes it. Once load has run, also the trained model, the
+    # Splits of its classes, their cached embeddings, and where results about one of its encoders go.
+    def __init__(self, setup, name):
+        super().__init__(setup.output)
+        self.setup, self.name, self.classes = setup, name, setup.classes
         self.model = None
         # The file each encoder's weights were loaded from, set by load.
         self.sources = {}
@@ -108,26 +87,21 @@ class Run(Results):
         loaded = []
         for modality, spec in self.setup.encoders.items():
             if spec.start is not None and modality not in skip:
-                model.encoders[modality].load_state_dict(encoder_weights(torch.load(spec.start, map_location=device), modality, spec.start))
+                if not model.load_state(torch.load(spec.start, map_location=device), [modality]):
+                    raise SystemExit(f"{spec.start} holds no {modality} encoder")
                 loaded.append(modality)
         return loaded
 
     def load_best(self, model):
         # The weights model.pt holds, into the encoders that are evaluated; returns the modalities it held.
-        saved = torch.load(self.model_file, map_location=device)
-        loaded = []
-        for modality in model.encoders:
-            if model.has_weights(modality) and f"{modality}_encoder" in saved:
-                model.evaluated(modality).load_state_dict(saved[f"{modality}_encoder"])
-                loaded.append(modality)
-        return loaded
+        return model.load_state(torch.load(self.model_file, map_location=device))
 
     def load(self):
         # The model ready for search: what model.pt holds, and the start weights of encoders it does not hold.
-        # A setup that trains nothing (e.g. speech_to_image) needs no model.pt.
+        # A setup that trains nothing (e.g. search) needs no model.pt.
         model = Model(self.setup)
         if not self.model_file.exists() and model.trained():
-            raise SystemExit(f"{self.model_file} does not exist: train it with python3 -m scripts.train {self.name}" + (f" --classes {' '.join(self.classes)}" if self.classes else ""))
+            raise SystemExit(f"{self.model_file} does not exist: train it with python3 -m scripts.train {self.name}")
         loaded = self.load_best(model) if self.model_file.exists() else []
         started = self.load_start(model, skip=loaded)
         self.sources = {modality: self.model_file for modality in loaded}
@@ -161,7 +135,7 @@ class Run(Results):
     def write_config(self, model, best=None):
         # What the run was, its encoders, and its best val result so far.
         architectures = {modality: encoder.architecture() if hasattr(encoder, "architecture") else {"parameters": sum(p.numel() for p in encoder.parameters())} for modality, encoder in model.encoders.items()}
-        content = {"setup": self.name, **describe_setup(self.setup), "architectures": architectures}
+        content = {"setup": self.name, **self.setup.described(), "architectures": architectures}
         if best:
             content["best val"] = best
         self.ready(self.config_file).write_text(json.dumps(content, indent=2) + "\n")
@@ -171,14 +145,12 @@ class Run(Results):
         torch.save({**model.state(), "metrics": best}, self.ready(self.model_file))
         self.write_config(model, best)
 
-    def save_checkpoint(self, model, optimizer, scheduler, scaler, epoch, best_score, best_epoch):
+    def save_checkpoint(self, model, optimizer, scheduler, epoch, best_score, best_epoch):
         # The latest training state, saved every epoch so an interrupted run picks up where it left off.
-        trained = {f"{modality}_encoder": model.encoders[modality].state_dict() for modality in model.trained()}
-        ema = {"ema": model.ema.state_dict()} if model.ema is not None else {}
-        torch.save({**trained, **ema, "temperatures": model.temperatures.state_dict(), "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(), "scaler": scaler.state_dict(),
-                    "epoch": epoch, "best_score": best_score, "best_epoch": best_epoch, "settings": describe_setup(self.setup)}, self.ready(self.checkpoint_file))
+        torch.save({**model.checkpoint(), "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(),
+                    "epoch": epoch, "best_score": best_score, "best_epoch": best_epoch, "settings": self.setup.described()}, self.ready(self.checkpoint_file))
 
-    def resume(self, model, optimizer, scheduler, scaler):
+    def resume(self, model, optimizer, scheduler):
         # The next epoch, the best score so far, and the epoch it was reached; None when there is no checkpoint to resume.
         if not self.checkpoint_file.exists():
             return None
@@ -186,16 +158,11 @@ class Run(Results):
         # Patience only decides when to stop, so it may change between runs without breaking the resume.
         def training_settings(values):
             return {key: value for key, value in (values or {}).items() if key != "patience"}
-        if training_settings(checkpoint.get("settings")) != training_settings(describe_setup(self.setup)):
+        if training_settings(checkpoint.get("settings")) != training_settings(self.setup.described()):
             raise SystemExit(f"{self.checkpoint_file} was saved by a different setup or other settings; use the same ones to resume, or move its folder aside to start a fresh run.")
-        for modality in model.trained():
-            model.encoders[modality].load_state_dict(checkpoint[f"{modality}_encoder"])
-        if model.ema is not None:
-            model.ema.load_state_dict(checkpoint["ema"])
-        model.temperatures.load_state_dict(checkpoint["temperatures"])
+        model.restore(checkpoint)
         optimizer.load_state_dict(checkpoint["optimizer"])
         scheduler.load_state_dict(checkpoint["scheduler"])
-        scaler.load_state_dict(checkpoint["scaler"])
         return checkpoint["epoch"] + 1, checkpoint["best_score"], checkpoint["best_epoch"]
 
     def log(self, epoch, seconds, lr, loss, val_loss, temperatures, val, train=None):
@@ -223,8 +190,8 @@ class Run(Results):
         return self.evaluation_file
 
 
-def load_trained(setup_name, class_names=None):
-    # The Run of a setup with its trained model loaded, ready for search. class_names picks a run on only some classes, e.g. ("CAT", "DOG").
-    run = Run(load_setup(setup_name), setup_name, class_names)
+def load_trained(setup_name):
+    # The Run of a setup with its trained model loaded, ready for search.
+    run = Run(load_setup(setup_name), setup_name)
     run.load()
     return run

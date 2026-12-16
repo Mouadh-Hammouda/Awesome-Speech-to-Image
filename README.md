@@ -53,34 +53,46 @@ The steps, in order:
 
 ## Training
 
-Each model is trained by a setup in `setups/`. A setup plugs models together. It says where each model starts from, which models are frozen, which pairs are trained against each other with which loss, and what gets reported. To try a new combination, copy a setup file and change it.
+Each model is trained by a setup in `setups/`. A setup plugs models together. It says where each model starts from, which models are frozen, which pairs are trained against each other with which loss, and what gets reported. To try a new combination, copy a setup file and change it. To train on some classes only, copy a setup file and set its `classes`, e.g. `("CAT", "DOG")`, and its own `output`.
 
 ```shell
-python3 -m scripts.train image_to_caption                    # plain image CNN into the caption space
-python3 -m scripts.train speech_to_caption                   # audio CNN into the same space, from spoken captions only
-python3 -m scripts.train speech_to_image                     # the two above together: nothing to train, evaluates every search
-python3 -m scripts.train speech_to_image_tuned               # the audio CNN fine-tuned against the frozen image CNN
-python3 -m scripts.train image_resnet                        # residual image CNN, trained like image_to_caption
-python3 -m scripts.train image_to_caption --classes CAT DOG  # on cat and dog images only, saved under cat_dog/
-python3 -m scripts.evaluate <setup>                          # rewrites evaluation.csv from a saved model, without training
+python3 -m scripts.train image                          # residual image CNN into the caption space
+python3 -m scripts.train image_plain                    # plain image CNN, trained like image
+python3 -m scripts.train speech                         # audio CNN into the same space, from spoken captions only
+python3 -m scripts.train search                         # image and speech together: nothing to train, evaluates every search
+python3 -m scripts.evaluate <setup>                    # rewrites evaluation.csv from a saved model, without training
 ```
 
 If a run is stopped, running the same command again resumes it from its last finished epoch.
 
 ## Tuning
 
-A setup file can also hold a `TUNE(trial, setup)` that returns the setup with values picked by [Optuna](https://optuna.org), as `setups/image_test.py` does. Then:
+To tune a setup, add a `TUNE` dict to its file: how many trials to run in all, and the settings to search. [Optuna](https://optuna.org) then picks the values. `setups/image_plain.py` has an example:
 
-```shell
-python3 -m scripts.tune image_test --trials 20
+```python
+TUNE = {
+    "trials": 30,                                  # in all
+    "image.learning_rate": (1e-4, 1e-2, "log"),   # any number in between, spread over the powers of ten
+    "weight_decay": (1e-3, 3.0, "log"),
+    "ema_decay": [0.9, 0.99, 0.999],               # one of these
+    "image.channels": [(32, 64, 128), (32, 64, 256, 512)],
+    "image.convs_per_block": (1, 3),               # any int in between
+    "image.dropout": (0.0, 0.5),                   # any number in between
+}
 ```
 
-Each trial is an ordinary run in `results/<setup>/tuning/trial_<n>/`, scored by the setup's `select` metric. A trial that falls behind the others at the same epoch is stopped early. The study is kept in `tuning/study.db`, so running the command again adds trials to it, and the end prints the best trials and their values. Put the values you want to keep into a setup file.
-
-While it tunes, the study is also shown in the browser at http://localhost:8080 (or the next free port, printed at the start): refresh it to see new trials. It shows each trial's values and curve, how each setting relates to the score, and which settings matter most. To see a study without tuning:
+Every other key is a `Setup` field (`weight_decay`), a field of an encoder (`image.learning_rate`), an option of that encoder's model (`image.dropout`), or a field of a pair (`pairs.0.temperature`). Then:
 
 ```shell
-python3 -m scripts.tune image_test --dashboard
+python3 -m scripts.tune image_plain
+```
+
+Each trial is an ordinary run in `results/<setup>/tuning/trial_<n>/`, scored by the setup's `select` metric. A trial that falls behind the others at the same epoch is stopped early. The study is kept in `tuning/study.db`, so running the command again after a stop continues it up to `trials`, and the end prints the best trials and their values. Put the values you want to keep into a setup file.
+
+While it tunes, the study is also shown in the browser at the address printed at the start (a free port the system picks, so it changes each run): refresh it to see new trials. It shows each trial's values and curve, how each setting relates to the score, and which settings matter most. To see a study without tuning:
+
+```shell
+python3 -m scripts.tune <setup> --dashboard
 ```
 
 ## Results
@@ -121,7 +133,7 @@ Each search script and tool names the setup it uses in a constant at the top of 
 Everything you edit is at the top level. `core/` is the machinery and should not need changing.
 
 - **New setup:** copy a file in `setups/` and change it. The options of `Setup`, `Encoder` and `Pair` are documented in `setups/__init__.py`. Train it with `python3 -m scripts.train <file name>`.
-- **Tune a setup:** add a `TUNE(trial, setup)` to its file, like the one in `setups/image_test.py`, and run `python3 -m scripts.tune <file name>`.
+- **Tune a setup:** add a `TUNE` dict to its file, like in `setups/image_plain.py`, and run `python3 -m scripts.tune <file name>`.
 - **Tune a model's shape:** give the model's class arguments, like `plain_cnn`'s `channels`, `convs_per_block`, `head` and `dropout`, and set them from a setup's `Encoder(options=...)`, by hand or in `TUNE`.
 - **New model:** add a file to `models/` with an `nn.Module` that returns `EMBEDDING_SIZE`-d vectors. Then add one line to `ARCHITECTURES` in `models/__init__.py` and name it in a setup's `Encoder`.
 - **New metric:** compute it in `search_metrics` in `metrics.py` and add a `Metric` for it to `METRICS`, which also says how it is formatted, whether lower is better, and whether it is in the summary. It is then logged, printed, plotted, computed per class and usable as a setup's `select`.

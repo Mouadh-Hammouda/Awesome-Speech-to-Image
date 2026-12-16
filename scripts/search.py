@@ -15,12 +15,10 @@ from PIL import Image, ImageOps
 from core.dataset.audio import HOP_LENGTH, MAX_FRAMES, SAMPLE_RATE
 from core.runs.run import load_trained
 
-# The training setup to search by speech with: any with an audio and an image encoder, e.g. speech_to_image_tuned.
-SPEECH_SETUP = "speech_to_image"
-# The training setup to search by caption with: any with a text and an image encoder, e.g. image_resnet or speech_to_image.
-CAPTION_SETUP = "image_to_caption"
-# The classes that model was trained on, which are also the images searched; None is every image.
-MODEL_CLASSES = None
+# The training setup to search by speech with: any with an audio and an image encoder.
+SPEECH_SETUP = "search"
+# The training setup to search by caption with: any with a text and an image encoder, e.g. image or search.
+CAPTION_SETUP = "image_plain"
 SEARCH_SPLITS = ("val", "train")
 TOP_K = 10
 # Shorter or quieter recordings are not searched.
@@ -152,7 +150,7 @@ def speech_search():
     # A window with a button: hold it and describe a picture, release, and the closest images are shown.
     # A second button searches with a random spoken caption of the split instead, and marks the image it describes.
     print("Loading model and images...", flush=True)
-    run = load_trained(SPEECH_SETUP, MODEL_CLASSES)
+    run = load_trained(SPEECH_SETUP)
     model = run.model
     # Fetched the first time each split is selected, so startup only pays for the first one.
     index = ImageIndex(run)
@@ -255,7 +253,7 @@ def speech_search():
 def caption_search():
     # A window with a caption box: type a caption, press Enter, and the closest images are shown.
     print("Loading model...", flush=True)
-    run = load_trained(CAPTION_SETUP, MODEL_CLASSES)
+    run = load_trained(CAPTION_SETUP)
     model = run.model
     index = ImageIndex(run)
     index.load(SEARCH_SPLITS[0])

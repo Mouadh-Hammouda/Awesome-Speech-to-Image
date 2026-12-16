@@ -54,7 +54,7 @@ class Distance(NamedTuple):
 
 DISTANCES = [
     Distance("cos", cosine, higher_is_closer=True, sampled=False),
-    # About 45 s an epoch for image_to_caption on an M1; the others take about 1 s.
+    # About 45 s an epoch for image_plain on an M1; the others take about 1 s.
     Distance("manhattan", manhattan, per_epoch=False),
     Distance("euclidean", euclidean),
     Distance("mahalanobis", mahalanobis),

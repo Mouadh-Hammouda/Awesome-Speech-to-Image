@@ -17,10 +17,10 @@ from core.dataset.classes import CLASSES
 from core.runs.run import load_trained
 
 SPLIT = "val"
-# The training setup whose image encoder to map, e.g. image_resnet.
-IMAGE_SETUP = "image_to_caption"
-# The training setup whose audio encoder to map, e.g. speech_to_image_tuned.
-SPEECH_SETUP = "speech_to_caption"
+# The training setup whose image encoder to map, e.g. image.
+IMAGE_SETUP = "image_plain"
+# The training setup whose audio encoder to map.
+SPEECH_SETUP = "speech"
 # None shows every class.
 MAP_CLASSES = ("CAT", "DOG", "PIZZA", "PLANE", "CAR")
 # Each o is placed among this many of its closest text captions.
