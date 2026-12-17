@@ -56,8 +56,8 @@ The steps, in order:
 Each model is trained by a setup in `setups/`. A setup plugs models together. It says where each model starts from, which models are frozen, which pairs are trained against each other with which loss, and what gets reported. To try a new combination, copy a setup file and change it. To train on some classes only, copy a setup file and set its `classes`, e.g. `("CAT", "DOG")`, and its own `output`.
 
 ```shell
-python3 -m scripts.train image                          # residual image CNN into the caption space
-python3 -m scripts.train image_plain                    # plain image CNN, trained like image
+python3 -m scripts.train image                          # Mouadh's image CNN into the caption space
+python3 -m scripts.train image_tune                     # tunes image, on the 7 object classes and 8 epochs (see Tuning)
 python3 -m scripts.train speech                         # audio CNN into the same space, from spoken captions only
 python3 -m scripts.train search                         # image and speech together: nothing to train, evaluates every search
 python3 -m scripts.evaluate <setup>                    # rewrites evaluation.csv from a saved model, without training
@@ -67,32 +67,36 @@ If a run is stopped, running the same command again resumes it from its last fin
 
 ## Tuning
 
-To tune a setup, add a `TUNE` dict to its file: how many trials to run in all, and the settings to search. [Optuna](https://optuna.org) then picks the values. `setups/image_plain.py` has an example:
+A setup with `tune` is a tuning setup: `scripts.train` runs [Optuna](https://optuna.org) trials of it instead of one run, and Optuna picks the values. A tuning setup is usually a copy of a setup with `tune` added, and often with fewer classes and epochs so each trial is quicker. `setups/image_tune.py` is one:
 
 ```python
-TUNE = {
-    "trials": 30,                                  # in all
-    "image.learning_rate": (1e-4, 1e-2, "log"),   # any number in between, spread over the powers of ten
-    "weight_decay": (1e-3, 3.0, "log"),
-    "ema_decay": [0.9, 0.99, 0.999],               # one of these
-    "image.channels": [(32, 64, 128), (32, 64, 256, 512)],
-    "image.convs_per_block": (1, 3),               # any int in between
-    "image.dropout": (0.0, 0.5),                   # any number in between
-}
+SETUP = replace(
+    IMAGE,
+    output=Path("results/image_tune"),
+    classes=("CAT", "DOG", "PIZZA", "CAR", "BUILDING", "PLANE", "COMPUTER"),
+    epochs=8,
+    tune=Tune(trials=30, space={                       # trials in all
+        "image.learning_rate": (1e-4, 1e-2, "log"),   # any number in between, spread over the powers of ten
+        "weight_decay": (1e-3, 3.0, "log"),
+        "ema_decay": [0.9, 0.99, 0.999],               # one of these
+        "image.convs_per_block": (1, 2),               # any int in between
+        "image.dropout": (0.0, 0.5),                   # any number in between
+    }),
+)
 ```
 
-Every other key is a `Setup` field (`weight_decay`), a field of an encoder (`image.learning_rate`), an option of that encoder's model (`image.dropout`), or a field of a pair (`pairs.0.temperature`). Then:
+Each key in `space` is a `Setup` field (`weight_decay`), a field of an encoder (`image.learning_rate`), an option of that encoder's model (`image.dropout`), or a field of a pair (`pairs.0.temperature`). Then:
 
 ```shell
-python3 -m scripts.tune image_plain
+python3 -m scripts.train image_tune
 ```
 
-Each trial is an ordinary run in `results/<setup>/tuning/trial_<n>/`, scored by the setup's `select` metric. A trial that falls behind the others at the same epoch is stopped early. The study is kept in `tuning/study.db`, so running the command again after a stop continues it up to `trials`, and the end prints the best trials and their values. Put the values you want to keep into a setup file.
+Each trial is an ordinary run in `results/<setup>/trial_<n>/`, scored by the setup's `select` metric. A trial that falls behind the others at the same epoch is stopped early. The study is kept in `results/<setup>/study.db`, so running the command again after a stop continues it up to `trials`, and the end prints the best trials and their values. Put the values you want to keep into a setup file.
 
 While it tunes, the study is also shown in the browser at the address printed at the start (a free port the system picks, so it changes each run): refresh it to see new trials. It shows each trial's values and curve, how each setting relates to the score, and which settings matter most. To see a study without tuning:
 
 ```shell
-python3 -m scripts.tune <setup> --dashboard
+python3 -m scripts.train <setup> --dashboard
 ```
 
 ## Results
@@ -118,12 +122,11 @@ The repository includes the trained models, so you only need to train to replace
 python3 -m scripts.search speech                          # hold to talk
 python3 -m scripts.search caption                         # type a caption
 python3 -m scripts.tools.plot_training [setup ...]        # training curves, and a comparison of several runs
-python3 -m scripts.tools.compare_runs                     # every run and its best val result
 python3 -m scripts.tools.semantic_map image               # captions and images in one 2-D map (or: speech)
 python3 -m scripts.tools.speech_evaluate                  # speech -> caption metrics per class
 python3 -m scripts.tools.nearest_captions
 python3 -m scripts.tools.pca_features
-python3 -m scripts.tools.architecture plain_cnn           # a model's layers (or: image_resnet, audio_cnn)
+python3 -m scripts.tools.architecture image_cnn           # a model's layers (or: audio_cnn)
 ```
 
 Each search script and tool names the setup it uses in a constant at the top of the file.
@@ -133,8 +136,8 @@ Each search script and tool names the setup it uses in a constant at the top of 
 Everything you edit is at the top level. `core/` is the machinery and should not need changing.
 
 - **New setup:** copy a file in `setups/` and change it. The options of `Setup`, `Encoder` and `Pair` are documented in `setups/__init__.py`. Train it with `python3 -m scripts.train <file name>`.
-- **Tune a setup:** add a `TUNE` dict to its file, like in `setups/image_plain.py`, and run `python3 -m scripts.tune <file name>`.
-- **Tune a model's shape:** give the model's class arguments, like `plain_cnn`'s `channels`, `convs_per_block`, `head` and `dropout`, and set them from a setup's `Encoder(options=...)`, by hand or in `TUNE`.
+- **Tune a setup:** copy it into a new setup file with `tune` added, like `setups/image_tune.py`, and train that with `python3 -m scripts.train <file name>`.
+- **Tune a model's shape:** give the model's class arguments, like `image_cnn`'s `channels`, `convs_per_block` and `dropout`, and set them from a setup's `Encoder(options=...)`, by hand or in a `Tune`'s `space`.
 - **New model:** add a file to `models/` with an `nn.Module` that returns `EMBEDDING_SIZE`-d vectors. Then add one line to `ARCHITECTURES` in `models/__init__.py` and name it in a setup's `Encoder`.
 - **New metric:** compute it in `search_metrics` in `metrics.py` and add a `Metric` for it to `METRICS`, which also says how it is formatted, whether lower is better, and whether it is in the summary. It is then logged, printed, plotted, computed per class and usable as a setup's `select`.
 - **New distance:** one function and one `DISTANCES` entry in `metrics.py`, logged as "own" and "other".
@@ -149,8 +152,7 @@ metrics.py                 Every metric and distance
 augmentations.py           Image and speech training augmentations
 scripts/
     prepare/               The data steps
-    train.py               Trains one setup
-    tune.py                Searches a setup's settings with Optuna
+    train.py               Trains one setup, or tunes it if it has tune
     evaluate.py            Evaluates a saved setup
     search.py              The search windows, with their image index, microphone and result grid
     tools/                 Diagnostics of trained models and runs

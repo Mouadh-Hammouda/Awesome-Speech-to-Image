@@ -1,0 +1,46 @@
+Loading data...
+setup: speech | classes: all | on mps
+train: 22,047 images, 110,000 captions | val: 2,011 images, 10,000 captions
+    audio: audio_cnn, 3,352,961 parameters, random start, lr 1e-03
+    text: bge_m3, 0 parameters, stored caption vectors, frozen
+epoch 1/40 | 10m 23s | loss train 5.106 val 2.989 | MRR audio->text 0.213 | new best
+epoch 2/40 | 10m 19s | loss train 2.517 val 1.405 | MRR audio->text 0.531 | new best
+epoch 3/40 | 10m 07s | loss train 1.540 val 0.997 | MRR audio->text 0.666 | new best
+epoch 4/40 | 10m 07s | loss train 1.203 val 0.823 | MRR audio->text 0.737 | new best
+epoch 5/40 | 10m 41s | loss train 1.046 val 0.763 | MRR audio->text 0.773 | new best
+epoch 6/40 | 10m 40s | loss train 0.950 val 0.724 | MRR audio->text 0.800 | new best
+epoch 7/40 | 10m 38s | loss train 0.895 val 0.693 | MRR audio->text 0.810 | new best
+epoch 8/40 | 10m 22s | loss train 0.844 val 0.668 | MRR audio->text 0.818 | new best
+epoch 9/40 | 10m 22s | loss train 0.811 val 0.668 | MRR audio->text 0.818 | new best
+epoch 10/40 | 10m 16s | loss train 0.776 val 0.640 | MRR audio->text 0.824 | new best
+epoch 11/40 | 10m 21s | loss train 0.743 val 0.603 | MRR audio->text 0.850 | new best
+epoch 12/40 | 10m 19s | loss train 0.712 val 0.582 | MRR audio->text 0.860 | new best
+epoch 13/40 | 10m 17s | loss train 0.693 val 0.586 | MRR audio->text 0.855
+epoch 14/40 | 10m 19s | loss train 0.671 val 0.552 | MRR audio->text 0.863 | new best
+epoch 15/40 | 10m 21s | loss train 0.639 val 0.535 | MRR audio->text 0.862
+epoch 16/40 | 10m 15s | loss train 0.620 val 0.532 | MRR audio->text 0.862
+epoch 17/40 | 10m 12s | loss train 0.600 val 0.511 | MRR audio->text 0.867 | new best
+epoch 18/40 | 10m 21s | loss train 0.581 val 0.500 | MRR audio->text 0.870 | new best
+epoch 19/40 | 10m 21s | loss train 0.563 val 0.504 | MRR audio->text 0.873 | new best
+epoch 20/40 | 10m 13s | loss train 0.549 val 0.472 | MRR audio->text 0.877 | new best
+epoch 21/40 | 10m 24s | loss train 0.529 val 0.468 | MRR audio->text 0.878 | new best
+epoch 22/40 | 10m 14s | loss train 0.513 val 0.454 | MRR audio->text 0.878
+epoch 23/40 | 10m 13s | loss train 0.492 val 0.444 | MRR audio->text 0.883 | new best
+epoch 24/40 | 10m 09s | loss train 0.482 val 0.437 | MRR audio->text 0.884 | new best
+epoch 25/40 | 10m 14s | loss train 0.468 val 0.434 | MRR audio->text 0.884 | new best
+epoch 26/40 | 10m 11s | loss train 0.455 val 0.424 | MRR audio->text 0.885 | new best
+epoch 27/40 | 10m 15s | loss train 0.445 val 0.412 | MRR audio->text 0.884
+epoch 28/40 | 10m 17s | loss train 0.432 val 0.410 | MRR audio->text 0.884
+epoch 29/40 | 10m 17s | loss train 0.417 val 0.397 | MRR audio->text 0.887 | new best
+epoch 30/40 | 10m 13s | loss train 0.409 val 0.388 | MRR audio->text 0.888 | new best
+epoch 31/40 | 10m 17s | loss train 0.403 val 0.388 | MRR audio->text 0.889 | new best
+epoch 32/40 | 10m 18s | loss train 0.396 val 0.385 | MRR audio->text 0.886
+epoch 33/40 | 10m 11s | loss train 0.390 val 0.376 | MRR audio->text 0.891 | new best
+epoch 34/40 | 10m 18s | loss train 0.384 val 0.373 | MRR audio->text 0.890
+epoch 35/40 | 10m 15s | loss train 0.378 val 0.372 | MRR audio->text 0.888
+epoch 36/40 | 10m 17s | loss train 0.374 val 0.367 | MRR audio->text 0.889
+epoch 37/40 | 10m 17s | loss train 0.374 val 0.368 | MRR audio->text 0.889
+epoch 38/40 | 10m 20s | loss train 0.370 val 0.366 | MRR audio->text 0.888
+stopping: no new best model for 5 epochs (best audio->text MRR 0.891 at epoch 33)
+
+Best epoch 33: audio->text MRR 0.891, saved to results/speech/model.pt; curves, confusion matrix and evaluation.csv in results/speech/

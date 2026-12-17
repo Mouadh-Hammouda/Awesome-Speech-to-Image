@@ -10,26 +10,35 @@ from core.runs.run import column
 
 STYLES = ("-", "--", ":", "-.")
 COLUMNS = 5
+# One meaning per visual cue across a single run's figure: line style is the split (val solid, train dashed), colour is the
+# search (C0, C1, ... in the order of names), own and other have colours of their own, and anything else is black.
+VAL, TRAIN = "-", "--"
+NEUTRAL = "black"
+SIDES = {"own": "C2", "other": "C7"}
 
 
 def panels(history, names, select):
-    # (title, [(values, label)]) of every panel, from a run's history and its val search names; values is None for anything
-    # it did not log. A metric panel shows each val search, or, when it holds several metrics (own and other), each of the first search's.
+    # (title, [(values, label, colour, style)]) of every panel, from a run's history and its val search names; values is None
+    # for anything it did not log. A metric panel shows each val search, or, when it holds several metrics (own and other),
+    # each of the first search's.
     first = names[0]
+    searches = {name: f"C{index}" for index, name in enumerate(names)}
     metrics = []
     for title, members in PANELS.items():
         if len(members) == 1:
-            metrics.append((f"{title}, val", [(history.get(column("val", name, members[0])), name) for name in names]))
+            metrics.append((f"{title}, val", [(history.get(column("val", name, members[0])), name, searches[name], VAL) for name in names]))
         else:
-            metrics.append((f"{first} {title}, val", [(history.get(column("val", first, member)), member) for member in members]))
+            lines = [(history.get(column("val", first, member)), member, SIDES.get(member.split()[0], NEUTRAL), VAL) for member in members]
+            metrics.append((f"{first} {title}, val", lines))
     temperatures = {name.removeprefix("temperature "): values for name, values in history.items() if name.startswith("temperature ")}
     return [
-        # val first in every panel, so a single run draws val in C0 and train in C1 throughout.
-        ("loss", [(history.get("val loss"), "val"), (history.get("loss"), "train (augmented)")]),
-        (f"{first} {select}", [(history.get(column("val", first, select)), "val"), (history.get(column("train", first, select)), "train (subset)")]),
+        # val first in every panel, so several runs also draw val solid and train dashed.
+        ("loss", [(history.get("val loss"), "val", NEUTRAL, VAL), (history.get("loss"), "train (augmented)", NEUTRAL, TRAIN)]),
+        (f"{first} {select}", [(history.get(column("val", first, select)), "val", searches[first], VAL),
+                               (history.get(column("train", first, select)), "train (subset)", searches[first], TRAIN)]),
         *metrics,
-        ("learned temperature", [(values, pair) for pair, values in temperatures.items()]),
-        ("learning rate", [(history.get("lr"), "learning rate")]),
+        ("learned temperature", [(values, pair, NEUTRAL, VAL) for pair, values in temperatures.items()]),
+        ("learning rate", [(history.get("lr"), "learning rate", NEUTRAL, VAL)]),
     ]
 
 
@@ -51,7 +60,8 @@ def finish(axes, titles, legend):
 
 
 def plot_runs(runs, output_file):
-    # runs are core.runs.run.Results. One run gets a colour per line; several get a colour per run, with line styles telling the curves apart.
+    # runs are core.runs.run.Results. One run draws each line in the colour and style panels gives it; several get a colour per run,
+    # with line styles telling the curves apart.
     histories = [(run, run.history()) for run in runs]
     histories = [(run, history) for run, history in histories if history is not None]
     if not histories:
@@ -63,11 +73,11 @@ def plot_runs(runs, output_file):
         run_panels = panels(history, run.searches(), select)
         epochs = history["epoch"]
         for axis, (_, lines) in zip(axes, run_panels):
-            for line_index, (values, label) in enumerate(lines):
+            for line_index, (values, label, colour, style) in enumerate(lines):
                 if values is None:
                     continue
-                colour = f"C{run_index}" if len(runs) > 1 else f"C{line_index}"
-                style = STYLES[line_index % len(STYLES)] if len(runs) > 1 else "-"
+                if len(runs) > 1:
+                    colour, style = f"C{run_index}", STYLES[line_index % len(STYLES)]
                 seen = label in axis.get_legend_handles_labels()[1]
                 axis.plot(epochs, values, style, color=colour, linewidth=1.4, label=None if seen else label)
         # The best epoch, by the first search's val select metric.
@@ -75,7 +85,7 @@ def plot_runs(runs, output_file):
         if values:
             pick = min if metric(select).lower_is_better else max
             best = pick(range(len(epochs)), key=lambda row: values[row])
-            colour = f"C{run_index}" if len(runs) > 1 else "C0"
+            colour = f"C{run_index}" if len(runs) > 1 else run_panels[1][1][0][2]
             axes[1].plot(epochs[best], values[best], "o", color=colour)
             axes[1].annotate(f"{formatted(select, values[best])} (epoch {epochs[best]:.0f})", (epochs[best], values[best]), textcoords="offset points", xytext=(0, 6), ha="center", fontsize=8, color=colour)
     finish(axes, titles, lambda axis: len(axis.get_legend_handles_labels()[0]) > 1 or (axis.get_legend_handles_labels()[0] and len(runs) > 1))

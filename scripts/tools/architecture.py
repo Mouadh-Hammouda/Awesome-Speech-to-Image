@@ -1,4 +1,4 @@
-"""Prints a model's layers, output shapes and parameter counts: python3 -m scripts.tools.architecture plain_cnn"""
+"""Prints a model's layers, output shapes and parameter counts: python3 -m scripts.tools.architecture image_cnn"""
 
 import argparse
 
@@ -9,8 +9,7 @@ from torchsummary import summary
 from core.dataset.audio import N_MELS
 from core.dataset.images import IMAGE_SIZE
 from models.audio_cnn import AudioEncoderCNN
-from models.image_resnet import ImageEncoderResNet
-from models.plain_cnn import ImageEncoderCNN
+from models.image_cnn import ImageEncoderCNN4
 
 # 300 frames = about 3 s of speech.
 AUDIO_FRAMES = 300
@@ -27,8 +26,7 @@ class OneInput(nn.Module):
 
 
 MODELS = {
-    "plain_cnn": lambda: (ImageEncoderCNN(), (3, IMAGE_SIZE, IMAGE_SIZE)),
-    "image_resnet": lambda: (ImageEncoderResNet(), (3, IMAGE_SIZE, IMAGE_SIZE)),
+    "image_cnn": lambda: (ImageEncoderCNN4(), (3, IMAGE_SIZE, IMAGE_SIZE)),
     "audio_cnn": lambda: (OneInput(), (N_MELS, AUDIO_FRAMES)),
 }
 

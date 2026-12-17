@@ -9,6 +9,7 @@ import torch
 
 from core.dataset.split import Split
 from core.runs.evaluation import search_name
+from core.runs.report import write_table
 from core.training.model import Model, device, load_setup
 
 RESULTS_DIR = Path("results")
@@ -49,14 +50,6 @@ class Results:
         if not rows:
             return None
         return {key: [float(row[key]) if row[key] else float("nan") for row in rows] for key in rows[0]}
-
-    def best(self):
-        # (epoch, the search that selected it, its metrics) of the best epoch; None while there is none.
-        best = dict(self.config().get("best val") or {})
-        if not best:
-            return None
-        search = self.searches()[0]
-        return best.pop("epoch"), search, best.get(search, {})
 
 
 def runs(file_name):
@@ -181,13 +174,7 @@ class Run(Results):
     def write_evaluation(self, results):
         # evaluation.csv: one row per split and search, one column per metric, from the best model (or the encoders as they start).
         # results is {split: {search: {metric: value}}}.
-        rows = [{"split": split, "search": search, **metrics} for split, split_results in results.items() for search, metrics in split_results.items()]
-        fields = list(dict.fromkeys(key for row in rows for key in row))
-        with open(self.ready(self.evaluation_file), "w", newline="") as file:
-            writer = csv.DictWriter(file, fieldnames=fields)
-            writer.writeheader()
-            writer.writerows({key: value if isinstance(value, (int, str)) else float(f"{value:.6g}") for key, value in row.items()} for row in rows)
-        return self.evaluation_file
+        return write_table(results, self.ready(self.evaluation_file))
 
 
 def load_trained(setup_name):

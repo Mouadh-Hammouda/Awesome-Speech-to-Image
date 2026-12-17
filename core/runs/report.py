@@ -1,4 +1,6 @@
-"""How metrics are keyed per class, compared, formatted, printed and grouped into plot panels; the metrics themselves are in metrics.py."""
+"""How metrics are keyed per class, compared, formatted, written and grouped into plot panels; the metrics themselves are in metrics.py."""
+
+import csv
 
 from core.dataset.classes import CLASSES
 from metrics import METRICS, Metric
@@ -38,26 +40,12 @@ for each in METRICS.values():
         PANELS.setdefault(each.panel or each.name, []).append(each.name)
 
 
-def describe(metrics):
-    # The summary metrics of one search, overall, on one line.
-    return " | ".join(f"{name} {formatted(name, metrics[name])}" for name, each in METRICS.items() if each.summary and name in metrics)
-
-
-def print_table(results, labels=("split", "search")):
-    # One row per outer key, inner key and class (overall first), one column per metric; results is {a: {b: {key: value}}}.
-    rows = []
-    for outer, inner_results in results.items():
-        for inner, values in inner_results.items():
-            groups = {}
-            for name, value in values.items():
-                class_name, metric = split_key(name)
-                groups.setdefault(class_name or "all", {})[metric] = value
-            rows += [(outer, inner, group, metrics) for group, metrics in groups.items()]
-    names = list(dict.fromkeys(name for *_, metrics in rows for name in metrics))
-    header = [*labels, "class", *names]
-    table = [header] + [[outer, inner, group, *(formatted(name, metrics.get(name)) for name in names)] for outer, inner, group, metrics in rows]
-    widths = [max(len(row[column]) for row in table) for column in range(len(header))]
-    for index, row in enumerate(table):
-        print("  ".join(value.ljust(width) if column < 3 else value.rjust(width) for column, (value, width) in enumerate(zip(row, widths))))
-        if index == 0:
-            print("  ".join("-" * width for width in widths))
+def write_table(results, file, labels=("split", "search")):
+    # A CSV with one row per outer and inner key, one column per metric; results is {a: {b: {metric: value}}}.
+    rows = [{labels[0]: outer, labels[1]: inner, **metrics} for outer, inner_results in results.items() for inner, metrics in inner_results.items()]
+    fields = list(dict.fromkeys(key for row in rows for key in row))
+    with open(file, "w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows({key: value if isinstance(value, (int, str)) else float(f"{value:.6g}") for key, value in row.items()} for row in rows)
+    return file

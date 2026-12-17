@@ -12,7 +12,7 @@ from core.training.batches import epoch_batches
 from core.training.losses import contrastive
 from core.runs.evaluation import Search, embed, evaluate, search_name
 from metrics import PRECISION_K
-from core.runs.report import CLASS_NAMES, better, formatted, print_table
+from core.runs.report import CLASS_NAMES, better, formatted
 from core.training.model import Model, device, pair_name
 from core.runs.plots import plot_confusion, plot_run
 from core.runs.run import Run
@@ -151,7 +151,7 @@ def build_optimizer(model, steps_per_epoch):
 
 def train(setup, name, on_epoch=None):
     # Returns the best selection score (higher is better). on_epoch(epoch, score), if given, is called after each epoch
-    # and may raise to stop the run, as scripts.tune does to prune a trial that falls behind.
+    # and may raise to stop the run, as core.training.tuning does to prune a trial that falls behind.
     torch.manual_seed(SEED)
     random.seed(SEED)
     run = Run(setup, name)
@@ -171,8 +171,9 @@ def train(setup, name, on_epoch=None):
     if not model.trained():
         # Nothing to train: the encoders are only evaluated as they start, on val and on train like a trained run's epochs.
         results = evaluate_run(model, val_data, train_data)
-        print_table(results)
         print(f"\nwrote {run.write_evaluation(results)}")
+        search = Search(val_data, embed(model, val_data, setup.evaluate[0]), *setup.evaluate[0])
+        plot_confusion(search.confusion(), [*CLASS_NAMES, "OTHER"], run.ready(run.folder / "val_confusion_matrix.png"), f"val {search_name(setup.evaluate[0])}: classes of the top-{PRECISION_K} results, frozen encoders")
         print(f"nothing to train in {name}: search with it straight away, e.g. python3 -m scripts.search speech")
         return selection_score(setup, results["val"])
 

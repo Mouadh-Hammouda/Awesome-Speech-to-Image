@@ -54,7 +54,7 @@ class Distance(NamedTuple):
 
 DISTANCES = [
     Distance("cos", cosine, higher_is_closer=True, sampled=False),
-    # About 45 s an epoch for image_plain on an M1; the others take about 1 s.
+    # About 45 s an epoch for the image CNN on an M1; the others take about 1 s.
     Distance("manhattan", manhattan, per_epoch=False),
     Distance("euclidean", euclidean),
     Distance("mahalanobis", mahalanobis),
@@ -88,8 +88,6 @@ class Metric:
     lower_is_better: bool = False
     # Computed after every training epoch, so it is plotted and can pick the best model; a slow one only for the final evaluation.
     per_epoch: bool = True
-    # Printed every epoch and in compare_runs.
-    summary: bool = False
     # Drawn in the training curves, in a panel of its own, or in this one, which a distance's own and other share.
     plot: bool = True
     panel: str | None = None
@@ -97,13 +95,13 @@ class Metric:
 
 # Every metric search_metrics computes, by name.
 METRICS = {metric.name: metric for metric in [
-    Metric("R@1", ".1f", summary=True),
-    Metric("R@5", ".1f", summary=True),
-    Metric("R@10", ".1f", summary=True),
-    Metric("MRR", summary=True),
-    Metric("median rank", ".0f", lower_is_better=True, summary=True),
+    Metric("R@1", ".1f"),
+    Metric("R@5", ".1f"),
+    Metric("R@10", ".1f"),
+    Metric("MRR"),
+    Metric("median rank", ".0f", lower_is_better=True),
     *(Metric(f"{side} {distance.name}", lower_is_better=(side == "own") != distance.higher_is_closer, per_epoch=distance.per_epoch,
-             summary=distance.name == "cos", panel=distance.name) for distance in DISTANCES for side in ("own", "other")),
-    Metric(f"class P@{PRECISION_K}", ".1f", summary=True),
+             panel=distance.name) for distance in DISTANCES for side in ("own", "other")),
+    Metric(f"class P@{PRECISION_K}", ".1f"),
     Metric("queries", ".0f", plot=False),
 ]}

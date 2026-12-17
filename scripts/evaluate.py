@@ -5,7 +5,6 @@ import argparse
 
 from core.runs.run import Run
 from core.training.model import load_setup
-from core.runs.report import print_table
 from core.training.trainer import evaluate_run
 
 
@@ -18,9 +17,7 @@ def main():
         run = Run(setup, name)
         model = run.load()
         results = evaluate_run(model, run.split("val"), run.split("train"))
-        print(name)
-        print_table(results)
-        print(f"wrote {run.write_evaluation(results)}\n")
+        print(f"wrote {run.write_evaluation(results)}")
 
 
 if __name__ == "__main__":

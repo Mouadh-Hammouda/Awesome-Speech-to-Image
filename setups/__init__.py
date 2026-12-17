@@ -1,4 +1,4 @@
-"""One training setup per file; python3 -m scripts.train <file name> trains it. To try something new, copy a file and change it."""
+"""One setup per file; python3 -m scripts.train <file name> trains it, or tunes it if it has tune. To try something new, copy a file and change it."""
 
 import inspect
 from collections.abc import Callable
@@ -34,6 +34,15 @@ class Pair:
 
 
 @dataclass
+class Tune:
+    # Makes a setup a tuning setup: Optuna runs trials of it, each an ordinary training run with values picked from space.
+    trials: int  # in all, so running the same command again continues up to it
+    # Setting name -> what to try. [a, b, c] tries one of these values; (low, high) any number in between, ints if both
+    # are ints; (low, high, "log") the same, spread evenly over the powers of ten. Names as in Setup.with_value.
+    space: dict
+
+
+@dataclass
 class Setup:
     output: Path  # where model.pt and checkpoint.pt go
     encoders: dict[str, Encoder]  # keyed "audio", "image" or "text"
@@ -50,6 +59,7 @@ class Setup:
     clip_norm: float | None = None  # clip gradients to this total norm
     train_eval_images: int | None = 2000  # also evaluate on this many train images, to show overfitting
     classes: tuple[str, ...] | None = None  # train and evaluate on images of these classes only, e.g. ("CAT", "DOG"); None uses every image
+    tune: Tune | None = None  # makes this a tuning setup: train runs Optuna trials of it instead of one run
 
     def __post_init__(self):
         for pair in self.pairs:
@@ -71,10 +81,11 @@ class Setup:
             if isinstance(value, (list, tuple)):
                 return [plain(item) for item in value]
             return value if isinstance(value, (int, float, str, bool, type(None))) else str(value)
-        return plain(asdict(self))
+        # tune is left out: it says how to search, not how a run trains, and each trial is a run without it.
+        return plain({key: value for key, value in asdict(self).items() if key != "tune"})
 
     def with_value(self, key, value):
-        # A copy with one setting changed, as scripts.tune names it: "weight_decay" is a Setup field; "image.learning_rate" a field
+        # A copy with one setting changed, as Tune.space names it: "weight_decay" is a Setup field; "image.learning_rate" a field
         # of the image encoder, and "image.dropout", which is not one, an argument of its model's class; "pairs.0.temperature" a field of the first pair.
         first, _, rest = key.partition(".")
         if first in self.encoders:

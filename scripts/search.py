@@ -1,7 +1,9 @@
 """Image search windows: python3 -m scripts.search speech (hold to talk, or play a random spoken caption) or caption (type a caption)."""
 
 import argparse
+import faulthandler
 import random
+import signal
 import textwrap
 
 import matplotlib.pyplot as plt
@@ -18,27 +20,28 @@ from core.runs.run import load_trained
 # The training setup to search by speech with: any with an audio and an image encoder.
 SPEECH_SETUP = "search"
 # The training setup to search by caption with: any with a text and an image encoder, e.g. image or search.
-CAPTION_SETUP = "image_plain"
+CAPTION_SETUP = "image"
 SEARCH_SPLITS = ("val", "train")
 TOP_K = 10
-# Shorter or quieter recordings are not searched.
+# Recordings with less speech than this are not searched.
 MIN_SECONDS = 0.3
-# Frames quieter than this share of the loudest one are trimmed from both ends of a recording.
+# Frames quieter than this share of the loudest one are silence.
 SILENCE_THRESHOLD = 0.05
 SILENCE_FRAME_SECONDS = 0.02
 GRID_ROWS, GRID_COLUMNS = 2, 5
 THUMBNAIL_SIZE = 256
 
 
-def trim_silence(audio):
-    # The recording starts before and ends after the speech, while the button is held.
+def speech_seconds(audio):
+    # From the first to the last loud frame. The recording itself is searched whole, silence included: the SpokenCOCO
+    # clips the audio CNN learned from keep theirs, and trimming cut soft sounds and moved the query far between takes.
     frame = int(SILENCE_FRAME_SECONDS * SAMPLE_RATE)
     frames = audio[:len(audio) // frame * frame].reshape(-1, frame)
     if len(frames) == 0:
-        return audio
+        return 0.0
     loudness = frames.pow(2).mean(dim=1).sqrt()
     loud = (loudness > SILENCE_THRESHOLD * loudness.max()).nonzero().flatten()
-    return audio[loud[0] * frame:(loud[-1] + 1) * frame]
+    return (int(loud[-1]) + 1 - int(loud[0])) * frame / SAMPLE_RATE
 
 
 class Recorder:
@@ -138,6 +141,8 @@ def show_status(figure, text):
 
 
 def main():
+    # If a window freezes, `kill -USR1 <pid>` prints every thread's stack here, even while stuck in native code.
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("by", choices=("speech", "caption"), help="search by holding a button and talking, or by typing a caption")
     if parser.parse_args().by == "speech":
@@ -199,8 +204,8 @@ def speech_search():
     def on_release(event):
         if recorder.stream is None:
             return
-        audio = trim_silence(recorder.stop())
-        seconds = len(audio) / SAMPLE_RATE
+        audio = recorder.stop()
+        seconds = speech_seconds(audio)
         if seconds < MIN_SECONDS:
             set_status("Too short or too quiet, hold the button while you speak")
             return
@@ -210,7 +215,7 @@ def speech_search():
             last_speech[0] = model.embed_query("audio", audio)
             last_caption[0] = None
             search()
-            cropped = f" (only the first {MAX_FRAMES * HOP_LENGTH / SAMPLE_RATE:.0f} s is used)" if seconds > MAX_FRAMES * HOP_LENGTH / SAMPLE_RATE else ""
+            cropped = f" (only the first {MAX_FRAMES * HOP_LENGTH / SAMPLE_RATE:.0f} s of the recording is used)" if len(audio) / SAMPLE_RATE > MAX_FRAMES * HOP_LENGTH / SAMPLE_RATE else ""
             set_status(f"{split_buttons.value_selected}: best matches for {seconds:.1f} s of speech{cropped}")
 
         run_soon(finish)

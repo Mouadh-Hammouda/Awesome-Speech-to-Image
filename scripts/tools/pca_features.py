@@ -9,10 +9,8 @@ from core.training.model import device
 from core.runs.run import load_trained
 
 # The training setup whose image encoder to look inside.
-MODEL_SETUP = "image_plain"
+MODEL_SETUP = "image"
 PATHS = ["data/raw/test/000000506933.jpg", "data/raw/test/000000437205.jpg", "data/raw/test/000000395343.jpg"]
-# How many of the encoder's layers to run before taking the features: the end of each block of the plain CNN.
-LAYERS = [6, 13, 20, 27]
 
 
 @torch.no_grad()
@@ -23,7 +21,7 @@ def pca_on_image(cnn, path, layers):
 
     pca_images = []
     for layer in layers:
-        features = cnn.layers[:layer](pixels.float() / 255)[0].cpu()
+        features = cnn.layers[:layer](pixels.float() / 127.5 - 1)[0].cpu()  # scaled as image_cnn's forward does
 
         channels, height, width = features.shape
         vectors = features.reshape(channels, -1).T
@@ -48,9 +46,11 @@ def pca_on_image(cnn, path, layers):
 
 def main():
     cnn = load_trained(MODEL_SETUP).model.encoders["image"]
-    _, axes = plt.subplots(len(PATHS), len(LAYERS) + 1)
+    # The features are taken at the end of each block, just after its max pool.
+    layers = [index + 1 for index, layer in enumerate(cnn.layers) if isinstance(layer, torch.nn.MaxPool2d)]
+    _, axes = plt.subplots(len(PATHS), len(layers) + 1)
     for row, path in zip(axes, PATHS):
-        image, pca_images = pca_on_image(cnn, path, LAYERS)
+        image, pca_images = pca_on_image(cnn, path, layers)
         row[0].imshow(image)
         for axis, pca_image in zip(row[1:], pca_images):
             axis.imshow(pca_image)

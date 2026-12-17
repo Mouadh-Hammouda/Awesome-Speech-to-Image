@@ -2,12 +2,10 @@
 
 from models.audio_cnn import AudioEncoderCNN
 from models.bge_m3 import CaptionVectors
-from models.image_resnet import ImageEncoderResNet
-from models.plain_cnn import ImageEncoderCNN
+from models.image_cnn import ImageEncoderCNN4
 
 ARCHITECTURES = {
-    "plain_cnn": ImageEncoderCNN,
-    "image_resnet": ImageEncoderResNet,
+    "image_cnn": ImageEncoderCNN4,
     "audio_cnn": AudioEncoderCNN,
     "bge_m3": CaptionVectors,
 }

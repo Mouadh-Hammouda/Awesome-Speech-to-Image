@@ -9,9 +9,10 @@ from core.dataset.audio import N_MELS
 from core.dataset.images import IMAGE_SIZE, fast_layout
 
 # Images
-MIN_CROP_AREA = 0.15
+# A crop keeps at least half the image: captions describe the whole scene, and a smaller crop can cut away what they name.
+MIN_CROP_AREA = 0.5
 GRAYSCALE_PROBABILITY = 0.1
-ERASE_PROBABILITY = 0.5
+ERASE_PROBABILITY = 0.25
 ERASE_AREA = (0.02, 0.25)
 JITTER = 0.2
 GRAY_WEIGHTS = (0.299, 0.587, 0.114)

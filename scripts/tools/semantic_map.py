@@ -18,7 +18,7 @@ from core.runs.run import load_trained
 
 SPLIT = "val"
 # The training setup whose image encoder to map, e.g. image.
-IMAGE_SETUP = "image_plain"
+IMAGE_SETUP = "image"
 # The training setup whose audio encoder to map.
 SPEECH_SETUP = "speech"
 # None shows every class.
