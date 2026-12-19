@@ -53,15 +53,28 @@ python3 tools/semantic_map.py
 
 Each run of the caption encoder encodes train and validation captions from the CSVs with BGE-M3. It fits PCA on the training vectors, applies it to both splits, and writes `data/{train,val}_bge_m3_{EMBEDDING_SIZE}.npy` in CSV row order. It saves the transform in `data/bge_m3_pca_{EMBEDDING_SIZE}.pt` for encoding search queries. Each CNN checkpoint includes its fitted PCA parameters.
 
-After each epoch, validation reports text-to-image Recall@1/5/10 and mean cosine similarity, cosine distance, and Manhattan distance. Each embedding metric compares matched pairs (each caption with its source image) and mismatched pairs (each caption with every other validation image). Higher cosine similarity and lower distances mean closer embeddings. Cosine distance is `1 - cosine_similarity`. Manhattan distance adds up the absolute differences between corresponding embedding coordinates. Training uses caption-to-image cross-entropy and Adam with cosine decay from `0.001` on the first epoch to `0.00001` on the final epoch. The trainer logs the rate used each epoch and saves the model with the highest validation Recall@10.
+After each epoch, the trainer measures text-to-image Recall@1/5/10, cosine similarity, cosine distance, and Manhattan distance on the full validation split and on a fixed sample of training photos. The training sample uses the validation gallery size or all available training photos if the training split is smaller. Each embedding metric compares matched pairs (each caption with its source image) and mismatched pairs (each caption with the other images in its gallery). Higher cosine similarity and lower distances mean closer embeddings. Training uses caption-to-image cross-entropy and Adam with cosine decay from `0.001` to `0.00001`. The trainer logs the rate used each epoch and saves the model with the highest validation Recall@10.
 
 Each new training run creates and prints a `results/training_<UTC timestamp>/` directory. That directory holds the best `model.pt` and the latest `checkpoint.pt`. Pass the printed path to `--resume` to continue a run with the same `TRAIN_CLASSES` setting. The learning rate is calculated from the next epoch and the configured total number of epochs.
+
+The run directory contains `run_config.json` with the architecture, trainable parameter count, training settings, and dataset sizes. Each completed epoch updates `checkpoint.pt`, `loss_history.csv` and `metric_history.csv`. The loss CSV includes the in-batch training loss, the loss on the fixed training evaluation gallery, and validation gallery loss. The metrics CSV also records the learning rate, training and evaluation times in seconds, and cumulative measured epoch time (excluding data loading and file exports). On completion, the trainer exports `loss_curves.png`, `recall_curves.png`, and `embedding_metric_curves.png`. Resuming a run carries forward the recorded histories and updates `run_config.json` with the current settings.
 
 ```shell
 python3 training/train_image_to_caption.py --resume results/training_2026-12-10_14-30-00-123456
 ```
 
 The CNN uses a 1×1 projection input. The default 24 epochs give 5,160 optimizer updates with 55,000 training photos and batch size 256. Search can load the earlier 2×2 models. Train the 1×1 model in a fresh run.
+
+### CNN depth study
+
+After completing the seven-block baseline, install Optuna and run the depth study with the baseline's results directory.
+
+```shell
+python3 -m pip install optuna
+python3 training/optimize_cnn_depth.py results/training_2026-12-18_19-17-03-697408
+```
+
+GridSampler trains the six-, five- and four-block CNNs using the original channel sequence truncated at the chosen depth. Every trial uses the same training settings and epoch budget as the baseline, and writes a timestamped model directory. The baseline directory gains `cnn_depth.db` with the Optuna trials and `depth_comparison.csv` with the baseline and completed trials' best validation recall, parameter counts and measured training times. Rerunning the study uses the existing database. To train a single architecture manually, pass `--num-blocks 6` to the trainer.
 
 The semantic map projects the val images and their captions into one 2-D plot (t-SNE or PCA), coloured by class, and saves it next to the model as `val_semantic_map.png`. Hovering a point shows its image and caption. The model, classes shown, projection method, and class-vote threshold are constants at the top of `tools/semantic_map.py`.
 

@@ -1,9 +1,13 @@
 import argparse
+import csv
+import json
 import math
 import random
 import sys
+import time
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from types import SimpleNamespace
 
 # Allow direct execution from the repository root: python3 training/train_image_to_caption.py.
 if __package__ in (None, ""):
@@ -12,7 +16,7 @@ if __package__ in (None, ""):
 import torch
 import torch.nn.functional as F
 from data_processing.caption_data import CaptionSplit, augment, centre_crop
-from common import TEMPERATURE, TRAIN_CLASSES, create_run_directory, get_device
+from common import EMBEDDING_SIZE, IMAGE_SIZE, LOAD_SIZE, TEMPERATURE, TRAIN_CLASSES, create_run_directory, get_device
 from models.caption_text_encoder import PCA_FILE
 from models.image_cnn import ImageEncoderCNN
 
@@ -21,8 +25,10 @@ BATCH_SIZE = 256
 LEARNING_RATE = 0.001
 MIN_LEARNING_RATE = 0.00001
 RECALL_KS = (1, 5, 10)
-torch.manual_seed(53)
-random.seed(53)
+LOSS_COLUMNS = ("epoch", "train_loss", "val_loss", "train_gallery_loss")
+SEED = 53
+torch.manual_seed(SEED)
+random.seed(SEED)
 device = get_device()
 
 
@@ -79,7 +85,7 @@ def mean_mismatched_manhattan(caption_embeddings, image_embeddings, targets):
 
 
 @torch.no_grad()
-def evaluate(image_encoder, data):
+def evaluate(image_encoder, data, *, with_loss=False):
     image_encoder.eval()
     image_embeddings = torch.cat([image_encoder(centre_crop(images).to(device)) for images in data.images.split(BATCH_SIZE)])
     caption_embeddings = data.captions.to(device)
@@ -109,7 +115,128 @@ def evaluate(image_encoder, data):
         "cosine_distance": (matched_distance, wrong_distance),
         "manhattan_distance": (matched_manhattan, wrong_manhattan),
     }
+    if with_loss:
+        # Chunk the captions to avoid another full gallery-sized score matrix.
+        loss_sum = sum(
+            F.cross_entropy(batch_scores / TEMPERATURE, batch_targets, reduction="sum")
+            for batch_scores, batch_targets in zip(scores.split(BATCH_SIZE), targets.split(BATCH_SIZE))
+        )
+        return metrics, recalls, loss_sum.item() / len(targets)
     return metrics, recalls
+
+
+def training_gallery(data, size):
+    # Match the validation gallery size without ranking all training images.
+    images = sorted(random.Random(SEED).sample(range(len(data.images)), min(size, len(data.images))))
+    captions = [row for image in images for row in data.image_captions[image]]
+    targets = [i for i, image in enumerate(images) for _ in data.image_captions[image]]
+    return SimpleNamespace(
+        images=data.images[images],
+        captions=data.captions[captions],
+        caption_images=torch.tensor(targets),
+    )
+
+
+def metric_columns(split, metrics, recalls):
+    row = {f"{split}_recall_at_{k}": value for k, value in zip(RECALL_KS, recalls)}
+    for metric, (matched, mismatched) in metrics.items():
+        row[f"{split}_{metric}_matched"] = matched
+        row[f"{split}_{metric}_mismatched"] = mismatched
+    return row
+
+
+def loss_rows(history):
+    return [dict(zip(LOSS_COLUMNS, row)) for row in history]
+
+
+def save_csv(path, rows, columns):
+    with path.open("w", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=columns)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def save_run_config(run_directory, image_encoder, train_data, val_data, train_eval, start_epoch, num_blocks):
+    config = {
+        "start_epoch": start_epoch,
+        "num_blocks": num_blocks,
+        "epochs": EPOCHS,
+        "batch_size": BATCH_SIZE,
+        "seed": SEED,
+        "device": str(device),
+        "train_classes": TRAIN_CLASSES,
+        "train_images": len(train_data.images),
+        "train_captions": len(train_data.captions),
+        "train_gallery_images": len(train_eval.images),
+        "train_gallery_captions": len(train_eval.captions),
+        "val_images": len(val_data.images),
+        "val_captions": len(val_data.captions),
+        "load_size": LOAD_SIZE,
+        "image_size": IMAGE_SIZE,
+        "embedding_size": EMBEDDING_SIZE,
+        "caption_pca_file": str(PCA_FILE),
+        "temperature": TEMPERATURE,
+        "loss": "caption-to-image cross-entropy",
+        "optimizer": "Adam",
+        "learning_rate_schedule": "cosine decay",
+        "learning_rate": LEARNING_RATE,
+        "min_learning_rate": MIN_LEARNING_RATE,
+        "model_architecture": str(image_encoder),
+        "trainable_parameters": sum(parameter.numel() for parameter in image_encoder.parameters() if parameter.requires_grad),
+    }
+    (run_directory / "run_config.json").write_text(json.dumps(config, indent=2) + "\n")
+
+
+def save_metric_plots(run_directory, history):
+    from matplotlib.figure import Figure
+    from matplotlib.ticker import MaxNLocator
+
+    save_csv(run_directory / "metric_history.csv", history, history[-1])
+    epochs = [row["epoch"] for row in history]
+    recall_figure = Figure(figsize=(10, 4), layout="constrained")
+    distance_figure = Figure(figsize=(10, 4), layout="constrained")
+    recall_axes = recall_figure.subplots(1, len(RECALL_KS), sharey=True)
+    distance_axes = distance_figure.subplots(1, 3)
+    for k, ax in zip(RECALL_KS, recall_axes):
+        ax.set(title=f"Recall@{k}", ylim=(0, 100))
+        for split, label in (("train", "Training sample"), ("val", "Validation")):
+            ax.plot(epochs, [row[f"{split}_recall_at_{k}"] for row in history], ".-", label=label)
+    recall_axes[0].set_ylabel("Recall (%)")
+
+    for metric, ax in zip(("cosine_similarity", "cosine_distance", "manhattan_distance"), distance_axes):
+        ax.set_title(metric.replace("_", " ").capitalize())
+        for split, label, color in (("train", "Train", "C0"), ("val", "Validation", "C1")):
+            for pair, style in (("matched", ".-"), ("mismatched", ".--")):
+                ax.plot(epochs, [row[f"{split}_{metric}_{pair}"] for row in history],
+                        style, color=color, label=f"{label} {pair}")
+
+    for axes in (recall_axes, distance_axes):
+        for ax in axes:
+            ax.set_xlabel("Epoch")
+            ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+            ax.grid(alpha=0.25)
+        axes[-1].legend()
+    recall_figure.savefig(run_directory / "recall_curves.png", dpi=300)
+    distance_figure.savefig(run_directory / "embedding_metric_curves.png", dpi=300)
+
+
+def save_loss_plot(run_directory, history):
+    from matplotlib.figure import Figure
+    from matplotlib.ticker import MaxNLocator
+
+    rows = loss_rows(history)
+    save_csv(run_directory / "loss_history.csv", rows, LOSS_COLUMNS)
+    epochs = [row["epoch"] for row in rows]
+    figure = Figure(figsize=(8, 4.5), layout="constrained")
+    axes = figure.subplots()
+    for column, label in (("train_loss", "Training loss (in-batch)"),
+                          ("train_gallery_loss", "Training loss (evaluation gallery)"),
+                          ("val_loss", "Validation loss (full gallery)")):
+        axes.plot(epochs, [row.get(column) for row in rows], ".-", label=label)
+    axes.set(title="Training and validation loss", xlabel="Epoch", ylabel="Cross-entropy")
+    axes.xaxis.set_major_locator(MaxNLocator(integer=True))
+    axes.legend()
+    figure.savefig(run_directory / "loss_curves.png", dpi=300)
 
 
 def load_checkpoint(checkpoint_file, pca):
@@ -155,8 +282,10 @@ def resume_training(checkpoint, output_file, image_encoder, optimizer, val_data)
     return start_epoch, best_recall
 
 
-def main(resume_dir=None):
-    run_directory = create_run_directory(TRAIN_CLASSES) if resume_dir is None else Path(resume_dir)
+def main(resume_dir=None, *, num_blocks=7, run_directory=None):
+    torch.manual_seed(SEED)
+    random.seed(SEED)
+    run_directory = Path(resume_dir) if resume_dir is not None else (run_directory or create_run_directory(TRAIN_CLASSES))
     output_file = run_directory / "model.pt"
     checkpoint_file = run_directory / "checkpoint.pt"
     print(f"Results directory: {run_directory}", flush=True)
@@ -166,14 +295,21 @@ def main(resume_dir=None):
         checkpoint = load_checkpoint(checkpoint_file, pca)
         if checkpoint is None:
             raise SystemExit(f"No training checkpoint found at {checkpoint_file}")
+        num_blocks = checkpoint.get("num_blocks", 7)
 
     print("Loading images...", flush=True)
     train_data = CaptionSplit("train", class_names=TRAIN_CLASSES)
     val_data = CaptionSplit("val", class_names=TRAIN_CLASSES)
-    image_encoder = ImageEncoderCNN().to(device)
+    train_eval = training_gallery(train_data, len(val_data.images))
+    image_encoder = ImageEncoderCNN(num_blocks).to(device)
     optimizer = torch.optim.Adam(image_encoder.parameters(), lr=LEARNING_RATE)
     print(f"classes: {', '.join(TRAIN_CLASSES) if TRAIN_CLASSES else 'all'} | train images: {len(train_data.images):,} | val images: {len(val_data.images):,}", flush=True)
+    print(f"training recall gallery: {len(train_eval.images):,} images, {len(train_eval.captions):,} captions", flush=True)
     start_epoch, best_recall = resume_training(checkpoint, output_file, image_encoder, optimizer, val_data)
+    loss_history = [] if checkpoint is None else checkpoint.get("loss_history", [])
+    metric_history = [] if checkpoint is None else checkpoint.get("metric_history", [])
+    total_epoch_seconds = sum(row.get("epoch_seconds", 0.0) for row in metric_history)
+    save_run_config(run_directory, image_encoder, train_data, val_data, train_eval, start_epoch, num_blocks)
 
     for epoch in range(start_epoch, EPOCHS + 1):
         progress = (epoch - 1) / max(EPOCHS - 1, 1)
@@ -182,28 +318,53 @@ def main(resume_dir=None):
         for group in optimizer.param_groups:
             group["lr"] = learning_rate
 
+        start_time = time.perf_counter()
         train_loss = train_epoch(image_encoder, optimizer, train_data)
-        metrics, recalls = evaluate(image_encoder, val_data)
+        train_end = time.perf_counter()
+        train_metrics, train_recalls, train_gallery_loss = evaluate(image_encoder, train_eval, with_loss=True)
+        train_eval_end = time.perf_counter()
+        metrics, recalls, val_loss = evaluate(image_encoder, val_data, with_loss=True)
+        val_end = time.perf_counter()
+        epoch_seconds = val_end - start_time
+        total_epoch_seconds += epoch_seconds
+        loss_history.append((epoch, train_loss, val_loss, train_gallery_loss))
+        metric_history.append(dict(epoch=epoch, **metric_columns("train", train_metrics, train_recalls),
+                                   **metric_columns("val", metrics, recalls), learning_rate=learning_rate,
+                                   train_seconds=train_end - start_time, train_eval_seconds=train_eval_end - train_end,
+                                   val_seconds=val_end - train_eval_end, epoch_seconds=epoch_seconds,
+                                   cumulative_measured_seconds=total_epoch_seconds))
         recall_at_10 = recalls[RECALL_KS.index(10)]
         recall_text = "/".join(f"{value:.1f}" for value in recalls)
+        train_recall_text = "/".join(f"{value:.1f}" for value in train_recalls)
         print(
-            f"epoch {epoch} | lr {learning_rate:.2e} | loss {train_loss:.3f} | "
-            f"val text->image R@1/5/10 (%) {recall_text}",
+            f"epoch {epoch} | lr {learning_rate:.2e} | train loss {train_loss:.3f} | train gallery loss {train_gallery_loss:.3f} | val loss {val_loss:.3f} | "
+            f"text->image R@1/5/10 (%) train {train_recall_text} | val {recall_text} | {epoch_seconds:.1f}s",
             flush=True,
         )
         for name, (matched, mismatched) in metrics.items():
             mismatch_text = "n/a" if mismatched is None else f"{mismatched:.4f}"
             print(f"  {name.replace('_', ' ')} | matched {matched:.4f} | mismatched {mismatch_text}", flush=True)
-        model = {"image_encoder": image_encoder.state_dict(), "caption_pca": pca}
+        model = {"image_encoder": image_encoder.state_dict(), "caption_pca": pca, "num_blocks": num_blocks}
         if recall_at_10 > best_recall:
             best_recall = recall_at_10
             save_checkpoint(model, output_file)
             print(f"saved best model to {output_file} (R@10 {best_recall:.2f}%)", flush=True)
-        latest = dict(model, optimizer=optimizer.state_dict(), epoch=epoch, best_recall=best_recall)
+        latest = dict(model, optimizer=optimizer.state_dict(), epoch=epoch, best_recall=best_recall,
+                      loss_history=loss_history, metric_history=metric_history)
         save_checkpoint(latest, checkpoint_file)
+        save_csv(run_directory / "loss_history.csv", loss_rows(loss_history), LOSS_COLUMNS)
+        save_csv(run_directory / "metric_history.csv", metric_history, metric_history[-1])
+
+    if loss_history:
+        save_loss_plot(run_directory, loss_history)
+    if metric_history:
+        save_metric_plots(run_directory, metric_history)
+    return best_recall
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train the image-to-caption CNN.")
     parser.add_argument("--resume", type=Path, metavar="RUN_DIR", help="Continue an existing run from its checkpoint.")
-    main(parser.parse_args().resume)
+    parser.add_argument("--num-blocks", type=int, choices=(4, 5, 6, 7), default=7)
+    args = parser.parse_args()
+    main(args.resume, num_blocks=args.num_blocks)

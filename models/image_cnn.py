@@ -21,9 +21,9 @@ def conv_block(in_channels, out_channels):
 
 
 class ImageEncoderCNN(nn.Module):
-    def __init__(self):
+    def __init__(self, num_blocks=7):
         super().__init__()
-        channels = (3, 16, 32, 64, 128, 256, 512, 1024)
+        channels = (3, 16, 32, 64, 128, 256, 512, 1024)[:num_blocks + 1]
         conv_layers = []
         for in_channels, out_channels in zip(channels, channels[1:]):
             conv_layers.extend(conv_block(in_channels, out_channels))

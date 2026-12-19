@@ -15,7 +15,7 @@ device = get_device()
 def load_image_encoder(class_names=None, *, trained_file=None):
     trained_file = trained_file or model_file(class_names)
     checkpoint = torch.load(trained_file, map_location="cpu")
-    image_encoder = ImageEncoderCNN().to(device)
+    image_encoder = ImageEncoderCNN(checkpoint.get("num_blocks", 7)).to(device)
     weights = checkpoint["image_encoder"]
     projection = image_encoder.layers[-1]
     projection_key = f"layers.{len(image_encoder.layers) - 1}.weight"
