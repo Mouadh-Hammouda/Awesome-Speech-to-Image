@@ -6,9 +6,9 @@ import torchaudio
 
 # Log-mel speech: 25 ms windows every 10 ms, clips cut at 10 s.
 SAMPLE_RATE = 16000
-N_MELS = 80
+N_MELS = 20
 N_FFT = 400
-HOP_LENGTH = 160
+HOP_LENGTH = 200
 MAX_FRAMES = 1000
 
 mel_spectrogram = torchaudio.transforms.MelSpectrogram(SAMPLE_RATE, n_fft=N_FFT, hop_length=HOP_LENGTH, n_mels=N_MELS, f_min=20, f_max=7600)

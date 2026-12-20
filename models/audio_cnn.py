@@ -20,15 +20,10 @@ class AudioEncoderCNN(nn.Module):
     def __init__(self):
         super().__init__()
         self.layers = nn.Sequential(
-            # Block 1: 256 channels
             nn.Conv1d(N_MELS, 256, 5, padding=2), nn.BatchNorm1d(256), nn.ReLU(), nn.MaxPool1d(2),
-            # Block 2: 256 channels
             nn.Conv1d(256, 256, 5, padding=2), nn.BatchNorm1d(256), nn.ReLU(), nn.MaxPool1d(2),
-            # Block 3: 384 channels
             nn.Conv1d(256, 384, 5, padding=2), nn.BatchNorm1d(384), nn.ReLU(), nn.MaxPool1d(2),
-            # Block 4: 512 channels
             nn.Conv1d(384, 512, 5, padding=2), nn.BatchNorm1d(512), nn.ReLU(),
-            # Block 5: 512 channels, dilated
             nn.Conv1d(512, 512, 5, padding=4, dilation=2), nn.BatchNorm1d(512), nn.ReLU(),
         )
         # Attention pooling: one score per frame.
@@ -36,9 +31,7 @@ class AudioEncoderCNN(nn.Module):
         self.output = nn.Linear(512, EMBEDDING_SIZE)
 
     def forward(self, mels, lengths):
-        # mels (batch, N_MELS, frames) padded with zeros -> vectors of length 1.
         features = self.layers(normalise(mels, lengths))
-        # The three max pools shorten time by 8; padded frames get no attention.
         frames = (lengths // 8).clamp(min=1)
         valid = torch.arange(features.shape[-1], device=features.device)[None] < frames[:, None]
         weights = self.attention(features).squeeze(1).float().masked_fill(~valid, float("-inf")).softmax(dim=1)

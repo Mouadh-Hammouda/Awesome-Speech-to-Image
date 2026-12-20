@@ -11,14 +11,20 @@ import argparse
 from core.training.model import load_setup
 from core.training.trainer import train
 from core.training.tuning import tune
+from core.runs.naming import named_setup
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("setup", help="a file name from setups/, without .py")
     parser.add_argument("--dashboard", action="store_true", help="for a tuning setup: only show its study in the browser")
+    parser.add_argument("--name", help="save this run in <setup output>/<setup>_<name>")
     arguments = parser.parse_args()
     setup = load_setup(arguments.setup)
+    try:
+        setup = named_setup(setup, arguments.setup, arguments.name)
+    except ValueError as error:
+        parser.error(str(error))
     if arguments.dashboard and setup.tune is None:
         raise SystemExit(f"setups/{arguments.setup}.py has no tune, so there is no study to show")
     try:

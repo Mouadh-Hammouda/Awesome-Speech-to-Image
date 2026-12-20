@@ -23,3 +23,12 @@ python3 -m scripts.search caption  # search by typed caption
 ```
 
 Trained models are included, so you can search without training. Each run is defined by a file in `setups/`, and its outputs go to `results/<setup>/`.
+
+To keep an experiment separate, give it a name. Repeating the same command resumes its checkpoint:
+
+```shell
+python -m scripts.train speech --name symmetric_loss
+python -m scripts.evaluate speech --name symmetric_loss
+```
+
+The named run is saved in `results/speech/speech_symmetric_loss/`. Its settings still come from `setups/speech.py`; the name does not change the loss.
