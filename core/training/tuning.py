@@ -68,6 +68,11 @@ def tune(setup, name, dashboard_only=False):
     # Seeded by the trials so far, so a continued study picks new values instead of repeating the first run's.
     study.sampler = optuna.samplers.TPESampler(seed=SEED + len(study.trials))
 
+    # The first trial runs tune.first; it is queued again if it was interrupted before any trial finished.
+    queued = (optuna.trial.TrialState.WAITING, optuna.trial.TrialState.COMPLETE)
+    if setup.tune.first and not any(trial.state in queued for trial in study.trials):
+        study.enqueue_trial(setup.tune.first)
+
     # The study is made above if it did not exist, so the dashboard shows it from the start: refresh it to see new trials.
     port = start_dashboard(storage)
     print(f"dashboard of {folder}/study.db at http://localhost:{port}; refresh it to see new trials", flush=True)

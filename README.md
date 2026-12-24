@@ -16,6 +16,7 @@ python3 -m scripts.prepare     # download and prepare the data
 ```shell
 python3 -m scripts.train image     # train the image CNN
 python3 -m scripts.train speech    # train the audio CNN
+python3 -m scripts.train speech_tune  # search its training settings with Optuna
 python3 -m scripts.train search    # evaluate speech → image search
 
 python3 -m scripts.search speech   # search by voice
@@ -27,8 +28,8 @@ Trained models are included, so you can search without training. Each run is def
 To keep an experiment separate, give it a name. Repeating the same command resumes its checkpoint:
 
 ```shell
-python -m scripts.train speech --name symmetric_loss
-python -m scripts.evaluate speech --name symmetric_loss
+python -m scripts.train speech --name my_run
+python -m scripts.evaluate speech --name my_run
 ```
 
-The named run is saved in `results/speech/speech_symmetric_loss/`. Its settings still come from `setups/speech.py`; the name does not change the loss.
+The named run is saved in `results/speech/speech_my_run/`. Its settings still come from `setups/speech.py`; the name does not change any setting.

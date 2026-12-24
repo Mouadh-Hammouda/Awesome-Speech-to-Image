@@ -40,6 +40,8 @@ class Tune:
     # Setting name -> what to try. [a, b, c] tries one of these values; (low, high) any number in between, ints if both
     # are ints; (low, high, "log") the same, spread evenly over the powers of ten. Names as in Setup.with_value.
     space: dict
+    # Values for the first trial, one for every name in space; None lets Optuna pick them like any other.
+    first: dict | None = None
 
 
 @dataclass
