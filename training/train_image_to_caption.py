@@ -32,8 +32,8 @@ random.seed(SEED)
 device = get_device()
 
 
-def caption_to_image_loss(image_embeddings, caption_embeddings, targets):
-    scores = caption_embeddings @ image_embeddings.T / TEMPERATURE
+def caption_to_image_loss(image_embeddings, caption_embeddings, targets, temperature=TEMPERATURE):
+    scores = caption_embeddings @ image_embeddings.T / temperature
     return F.cross_entropy(scores, targets)
 
 
@@ -44,7 +44,7 @@ def caption_to_image_bce_loss(image_embeddings, caption_embeddings, targets):
     return F.binary_cross_entropy_with_logits(scores, pair_targets)
 
 
-def train_epoch(image_encoder, optimizer, data):
+def train_epoch(image_encoder, optimizer, data, temperature=TEMPERATURE):
     image_encoder.train()
     total_loss = 0.0
     total_captions = 0
@@ -60,7 +60,7 @@ def train_epoch(image_encoder, optimizer, data):
         image_embeddings = image_encoder(images)
         caption_embeddings = data.captions[caption_indices].to(device)
         targets = torch.tensor(target_image_positions, dtype=torch.long, device=device)
-        loss = caption_to_image_loss(image_embeddings, caption_embeddings, targets)
+        loss = caption_to_image_loss(image_embeddings, caption_embeddings, targets, temperature)
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
@@ -85,7 +85,7 @@ def mean_mismatched_manhattan(caption_embeddings, image_embeddings, targets):
 
 
 @torch.no_grad()
-def evaluate(image_encoder, data, *, with_loss=False):
+def evaluate(image_encoder, data, *, with_loss=False, temperature=TEMPERATURE):
     image_encoder.eval()
     image_embeddings = torch.cat([image_encoder(centre_crop(images).to(device)) for images in data.images.split(BATCH_SIZE)])
     caption_embeddings = data.captions.to(device)
@@ -118,7 +118,7 @@ def evaluate(image_encoder, data, *, with_loss=False):
     if with_loss:
         # Chunk the captions to avoid another full gallery-sized score matrix.
         loss_sum = sum(
-            F.cross_entropy(batch_scores / TEMPERATURE, batch_targets, reduction="sum")
+            F.cross_entropy(batch_scores / temperature, batch_targets, reduction="sum")
             for batch_scores, batch_targets in zip(scores.split(BATCH_SIZE), targets.split(BATCH_SIZE))
         )
         return metrics, recalls, loss_sum.item() / len(targets)
@@ -156,7 +156,8 @@ def save_csv(path, rows, columns):
         writer.writerows(rows)
 
 
-def save_run_config(run_directory, image_encoder, train_data, val_data, train_eval, start_epoch, num_blocks):
+def save_run_config(run_directory, image_encoder, train_data, val_data, train_eval, start_epoch, num_blocks,
+                    temperature=TEMPERATURE):
     config = {
         "start_epoch": start_epoch,
         "num_blocks": num_blocks,
@@ -175,7 +176,7 @@ def save_run_config(run_directory, image_encoder, train_data, val_data, train_ev
         "image_size": IMAGE_SIZE,
         "embedding_size": EMBEDDING_SIZE,
         "caption_pca_file": str(PCA_FILE),
-        "temperature": TEMPERATURE,
+        "temperature": temperature,
         "loss": "caption-to-image cross-entropy",
         "optimizer": "Adam",
         "learning_rate_schedule": "cosine decay",
@@ -282,7 +283,7 @@ def resume_training(checkpoint, output_file, image_encoder, optimizer, val_data)
     return start_epoch, best_recall
 
 
-def main(resume_dir=None, *, num_blocks=7, run_directory=None):
+def main(resume_dir=None, *, num_blocks=7, run_directory=None, temperature=TEMPERATURE):
     torch.manual_seed(SEED)
     random.seed(SEED)
     run_directory = Path(resume_dir) if resume_dir is not None else (run_directory or create_run_directory(TRAIN_CLASSES))
@@ -296,6 +297,7 @@ def main(resume_dir=None, *, num_blocks=7, run_directory=None):
         if checkpoint is None:
             raise SystemExit(f"No training checkpoint found at {checkpoint_file}")
         num_blocks = checkpoint.get("num_blocks", 7)
+        temperature = checkpoint.get("temperature", TEMPERATURE)
 
     print("Loading images...", flush=True)
     train_data = CaptionSplit("train", class_names=TRAIN_CLASSES)
@@ -309,7 +311,7 @@ def main(resume_dir=None, *, num_blocks=7, run_directory=None):
     loss_history = [] if checkpoint is None else checkpoint.get("loss_history", [])
     metric_history = [] if checkpoint is None else checkpoint.get("metric_history", [])
     total_epoch_seconds = sum(row.get("epoch_seconds", 0.0) for row in metric_history)
-    save_run_config(run_directory, image_encoder, train_data, val_data, train_eval, start_epoch, num_blocks)
+    save_run_config(run_directory, image_encoder, train_data, val_data, train_eval, start_epoch, num_blocks, temperature)
 
     for epoch in range(start_epoch, EPOCHS + 1):
         progress = (epoch - 1) / max(EPOCHS - 1, 1)
@@ -319,11 +321,13 @@ def main(resume_dir=None, *, num_blocks=7, run_directory=None):
             group["lr"] = learning_rate
 
         start_time = time.perf_counter()
-        train_loss = train_epoch(image_encoder, optimizer, train_data)
+        train_loss = train_epoch(image_encoder, optimizer, train_data, temperature)
         train_end = time.perf_counter()
-        train_metrics, train_recalls, train_gallery_loss = evaluate(image_encoder, train_eval, with_loss=True)
+        train_metrics, train_recalls, train_gallery_loss = evaluate(
+            image_encoder, train_eval, with_loss=True, temperature=temperature
+        )
         train_eval_end = time.perf_counter()
-        metrics, recalls, val_loss = evaluate(image_encoder, val_data, with_loss=True)
+        metrics, recalls, val_loss = evaluate(image_encoder, val_data, with_loss=True, temperature=temperature)
         val_end = time.perf_counter()
         epoch_seconds = val_end - start_time
         total_epoch_seconds += epoch_seconds
@@ -349,7 +353,7 @@ def main(resume_dir=None, *, num_blocks=7, run_directory=None):
             best_recall = recall_at_10
             save_checkpoint(model, output_file)
             print(f"saved best model to {output_file} (R@10 {best_recall:.2f}%)", flush=True)
-        latest = dict(model, optimizer=optimizer.state_dict(), epoch=epoch, best_recall=best_recall,
+        latest = dict(model, temperature=temperature, optimizer=optimizer.state_dict(), epoch=epoch, best_recall=best_recall,
                       loss_history=loss_history, metric_history=metric_history)
         save_checkpoint(latest, checkpoint_file)
         save_csv(run_directory / "loss_history.csv", loss_rows(loss_history), LOSS_COLUMNS)
