@@ -21,7 +21,7 @@ def conv_block(in_channels, out_channels):
 
 
 class ImageEncoderCNN(nn.Module):
-    def __init__(self, num_blocks=7):
+    def __init__(self, num_blocks=7, dropout=0.0):
         super().__init__()
         channels = (3, 16, 32, 64, 128, 256, 512, 1024)[:num_blocks + 1]
         conv_layers = []
@@ -35,10 +35,12 @@ class ImageEncoderCNN(nn.Module):
             nn.Flatten(),
             nn.Linear(channels[-1], EMBEDDING_SIZE),
         )
+        self.dropout = nn.Dropout(dropout)
 
     def forward(self, images):
         # 8-bit images, 0 - 255 -> Normalize to 0.0 - 1.0
-        return F.normalize(self.layers(images.float() / 255), dim=-1)
+        features = self.layers[:-1](images.float() / 255)
+        return F.normalize(self.layers[-1](self.dropout(features)), dim=-1)
 
 
 if __name__ == "__main__":

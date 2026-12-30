@@ -67,17 +67,20 @@ The CNN uses a 1×1 projection input. The default 24 epochs give 5,160 optimizer
 
 ### Optuna studies
 
-Run either study from the repository root with the prepared images and caption embeddings.
+Run a study from the repository root with the prepared images and caption embeddings.
 
 ```shell
 python3 -m pip install optuna
+python3 training/optimize_cnn_depth.py --study dropout
 python3 training/optimize_cnn_depth.py --study temperature
 python3 training/optimize_cnn_depth.py --study depth
 ```
 
 The temperature study trains six-block CNNs at `0.02`, `0.03`, `0.05` (baseline), `0.08` and `0.12`. The trial temperature scales training and gallery losses. Resuming a training checkpoint restores its temperature. The depth study trains seven (baseline), six, five and four blocks at the default temperature. Depth is the default when you omit `--study`.
 
-Each trial uses the ordinary trainer with seed 53, batch size 256 and 24 epochs. It writes the usual files in its own timestamped folder under `results/`. Optuna keeps the study in memory and prints peak validation Recall@10, the difference from the baseline in percentage points and the best setting. Each invocation starts a fresh study and trains its own baseline.
+The dropout study trains one six-block CNN at temperature `0.05` with dropout probability `0.10` between global pooling and the final linear projection. Dropout is active only during training. The script compares peak validation Recall@10 with the recorded no-dropout score of 38.66% from the December 30 temperature study. It requires no baseline folder. The run configuration and checkpoints record the probability for resume and retrieval.
+
+Each trial uses the ordinary trainer with seed 53, batch size 256 and 24 epochs. It writes the usual files in its own timestamped folder under `results/`. Optuna keeps the study in memory and prints peak validation Recall@10 and the difference from the baseline in percentage points. The depth and temperature studies train their own baselines and print the best setting.
 
 The semantic map projects the val images and their captions into one 2-D plot (t-SNE or PCA), coloured by class, and saves it next to the model as `val_semantic_map.png`. Hovering a point shows its image and caption. The model, classes shown, projection method, and class-vote threshold are constants at the top of `tools/semantic_map.py`.
 

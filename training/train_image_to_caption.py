@@ -177,6 +177,7 @@ def save_run_config(run_directory, image_encoder, train_data, val_data, train_ev
         "embedding_size": EMBEDDING_SIZE,
         "caption_pca_file": str(PCA_FILE),
         "temperature": temperature,
+        "dropout": image_encoder.dropout.p,
         "loss": "caption-to-image cross-entropy",
         "optimizer": "Adam",
         "learning_rate_schedule": "cosine decay",
@@ -283,7 +284,7 @@ def resume_training(checkpoint, output_file, image_encoder, optimizer, val_data)
     return start_epoch, best_recall
 
 
-def main(resume_dir=None, *, num_blocks=7, run_directory=None, temperature=TEMPERATURE):
+def main(resume_dir=None, *, num_blocks=7, run_directory=None, temperature=TEMPERATURE, dropout=0.0):
     torch.manual_seed(SEED)
     random.seed(SEED)
     run_directory = Path(resume_dir) if resume_dir is not None else (run_directory or create_run_directory(TRAIN_CLASSES))
@@ -298,12 +299,13 @@ def main(resume_dir=None, *, num_blocks=7, run_directory=None, temperature=TEMPE
             raise SystemExit(f"No training checkpoint found at {checkpoint_file}")
         num_blocks = checkpoint.get("num_blocks", 7)
         temperature = checkpoint.get("temperature", TEMPERATURE)
+        dropout = checkpoint.get("dropout", 0.0)
 
     print("Loading images...", flush=True)
     train_data = CaptionSplit("train", class_names=TRAIN_CLASSES)
     val_data = CaptionSplit("val", class_names=TRAIN_CLASSES)
     train_eval = training_gallery(train_data, len(val_data.images))
-    image_encoder = ImageEncoderCNN(num_blocks).to(device)
+    image_encoder = ImageEncoderCNN(num_blocks, dropout=dropout).to(device)
     optimizer = torch.optim.Adam(image_encoder.parameters(), lr=LEARNING_RATE)
     print(f"classes: {', '.join(TRAIN_CLASSES) if TRAIN_CLASSES else 'all'} | train images: {len(train_data.images):,} | val images: {len(val_data.images):,}", flush=True)
     print(f"training recall gallery: {len(train_eval.images):,} images, {len(train_eval.captions):,} captions", flush=True)
@@ -348,7 +350,8 @@ def main(resume_dir=None, *, num_blocks=7, run_directory=None, temperature=TEMPE
         for name, (matched, mismatched) in metrics.items():
             mismatch_text = "n/a" if mismatched is None else f"{mismatched:.4f}"
             print(f"  {name.replace('_', ' ')} | matched {matched:.4f} | mismatched {mismatch_text}", flush=True)
-        model = {"image_encoder": image_encoder.state_dict(), "caption_pca": pca, "num_blocks": num_blocks}
+        model = {"image_encoder": image_encoder.state_dict(), "caption_pca": pca, "num_blocks": num_blocks,
+                 "dropout": dropout}
         if recall_at_10 > best_recall:
             best_recall = recall_at_10
             save_checkpoint(model, output_file)
