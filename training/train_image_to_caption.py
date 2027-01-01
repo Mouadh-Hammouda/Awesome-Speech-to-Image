@@ -44,11 +44,11 @@ def caption_to_image_bce_loss(image_embeddings, caption_embeddings, targets):
     return F.binary_cross_entropy_with_logits(scores, pair_targets)
 
 
-def train_epoch(image_encoder, optimizer, data, temperature=TEMPERATURE):
+def train_epoch(image_encoder, optimizer, data, temperature=TEMPERATURE, data_generator=None):
     image_encoder.train()
     total_loss = 0.0
     total_captions = 0
-    for image_indices in torch.randperm(len(data.images)).split(BATCH_SIZE):
+    for image_indices in torch.randperm(len(data.images), generator=data_generator).split(BATCH_SIZE):
         caption_indices = []
         target_image_positions = []
         for image_position, image_index in enumerate(image_indices.tolist()):
@@ -56,7 +56,7 @@ def train_epoch(image_encoder, optimizer, data, temperature=TEMPERATURE):
             caption_indices.extend(image_caption_indices)
             target_image_positions.extend([image_position] * len(image_caption_indices))
 
-        images = augment(data.images[image_indices]).to(device)
+        images = augment(data.images[image_indices], generator=data_generator).to(device)
         image_embeddings = image_encoder(images)
         caption_embeddings = data.captions[caption_indices].to(device)
         targets = torch.tensor(target_image_positions, dtype=torch.long, device=device)
@@ -157,13 +157,13 @@ def save_csv(path, rows, columns):
 
 
 def save_run_config(run_directory, image_encoder, train_data, val_data, train_eval, start_epoch, num_blocks,
-                    temperature=TEMPERATURE):
+                    temperature=TEMPERATURE, seed=SEED):
     config = {
         "start_epoch": start_epoch,
         "num_blocks": num_blocks,
         "epochs": EPOCHS,
         "batch_size": BATCH_SIZE,
-        "seed": SEED,
+        "seed": seed,
         "device": str(device),
         "train_classes": TRAIN_CLASSES,
         "train_images": len(train_data.images),
@@ -284,9 +284,7 @@ def resume_training(checkpoint, output_file, image_encoder, optimizer, val_data)
     return start_epoch, best_recall
 
 
-def main(resume_dir=None, *, num_blocks=7, run_directory=None, temperature=TEMPERATURE, dropout=0.0):
-    torch.manual_seed(SEED)
-    random.seed(SEED)
+def main(resume_dir=None, *, num_blocks=7, run_directory=None, temperature=TEMPERATURE, dropout=0.0, seed=SEED):
     run_directory = Path(resume_dir) if resume_dir is not None else (run_directory or create_run_directory(TRAIN_CLASSES))
     output_file = run_directory / "model.pt"
     checkpoint_file = run_directory / "checkpoint.pt"
@@ -300,12 +298,20 @@ def main(resume_dir=None, *, num_blocks=7, run_directory=None, temperature=TEMPE
         num_blocks = checkpoint.get("num_blocks", 7)
         temperature = checkpoint.get("temperature", TEMPERATURE)
         dropout = checkpoint.get("dropout", 0.0)
+        seed = checkpoint.get("seed", SEED)
 
+    torch.manual_seed(seed)
+    random.seed(seed)
     print("Loading images...", flush=True)
     train_data = CaptionSplit("train", class_names=TRAIN_CLASSES)
     val_data = CaptionSplit("val", class_names=TRAIN_CLASSES)
     train_eval = training_gallery(train_data, len(val_data.images))
     image_encoder = ImageEncoderCNN(num_blocks, dropout=dropout).to(device)
+    # Preserve the original shuffle sequence while keeping dropout draws independent.
+    data_generator = torch.Generator().set_state(torch.get_rng_state())
+    if checkpoint is not None and "data_rng_state" in checkpoint:
+        data_generator.set_state(checkpoint["data_rng_state"])
+        random.setstate(checkpoint["crop_rng_state"])
     optimizer = torch.optim.Adam(image_encoder.parameters(), lr=LEARNING_RATE)
     print(f"classes: {', '.join(TRAIN_CLASSES) if TRAIN_CLASSES else 'all'} | train images: {len(train_data.images):,} | val images: {len(val_data.images):,}", flush=True)
     print(f"training recall gallery: {len(train_eval.images):,} images, {len(train_eval.captions):,} captions", flush=True)
@@ -313,7 +319,8 @@ def main(resume_dir=None, *, num_blocks=7, run_directory=None, temperature=TEMPE
     loss_history = [] if checkpoint is None else checkpoint.get("loss_history", [])
     metric_history = [] if checkpoint is None else checkpoint.get("metric_history", [])
     total_epoch_seconds = sum(row.get("epoch_seconds", 0.0) for row in metric_history)
-    save_run_config(run_directory, image_encoder, train_data, val_data, train_eval, start_epoch, num_blocks, temperature)
+    save_run_config(run_directory, image_encoder, train_data, val_data, train_eval, start_epoch, num_blocks,
+                    temperature, seed)
 
     for epoch in range(start_epoch, EPOCHS + 1):
         progress = (epoch - 1) / max(EPOCHS - 1, 1)
@@ -323,7 +330,7 @@ def main(resume_dir=None, *, num_blocks=7, run_directory=None, temperature=TEMPE
             group["lr"] = learning_rate
 
         start_time = time.perf_counter()
-        train_loss = train_epoch(image_encoder, optimizer, train_data, temperature)
+        train_loss = train_epoch(image_encoder, optimizer, train_data, temperature, data_generator)
         train_end = time.perf_counter()
         train_metrics, train_recalls, train_gallery_loss = evaluate(
             image_encoder, train_eval, with_loss=True, temperature=temperature
@@ -356,7 +363,8 @@ def main(resume_dir=None, *, num_blocks=7, run_directory=None, temperature=TEMPE
             best_recall = recall_at_10
             save_checkpoint(model, output_file)
             print(f"saved best model to {output_file} (R@10 {best_recall:.2f}%)", flush=True)
-        latest = dict(model, temperature=temperature, optimizer=optimizer.state_dict(), epoch=epoch, best_recall=best_recall,
+        latest = dict(model, seed=seed, data_rng_state=data_generator.get_state(), crop_rng_state=random.getstate(),
+                      temperature=temperature, optimizer=optimizer.state_dict(), epoch=epoch, best_recall=best_recall,
                       loss_history=loss_history, metric_history=metric_history)
         save_checkpoint(latest, checkpoint_file)
         save_csv(run_directory / "loss_history.csv", loss_rows(loss_history), LOSS_COLUMNS)

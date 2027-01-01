@@ -71,9 +71,9 @@ def crop(images, top, left):
     return images[:, :, top:top + IMAGE_SIZE, left:left + IMAGE_SIZE]
 
 
-def augment(images):
+def augment(images, generator=None):
     images = crop(images, random.randint(0, LOAD_SIZE - IMAGE_SIZE), random.randint(0, LOAD_SIZE - IMAGE_SIZE))
-    return torch.where(torch.rand(len(images), 1, 1, 1) < 0.5, images.flip(3), images)
+    return torch.where(torch.rand(len(images), 1, 1, 1, generator=generator) < 0.5, images.flip(3), images)
 
 
 def centre_crop(images):
